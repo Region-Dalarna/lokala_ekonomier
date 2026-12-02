@@ -1,5 +1,6 @@
 shinyServer(function(input, output, session) {
-  telemetri_server(telemetry, navigation_id = 'flikval', forsta_flik = 'Översikt')
+  # Fliken Skapa område (se skapa_omrade.R)
+  skapa_omrade_server(input, output, session)
 
   # Flikens färger. rd_farg är här en aktiv bindning som slår upp paletten för aktiv flik, så att
   # alla diagram och tabellmarkeringar som använder rd_farg$... byter färg när fliken byts.

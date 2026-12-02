@@ -17,10 +17,10 @@
 # Snabb avstängning utan att ändra koden: knappen "Julspecial" i sidans hörn.
 # =============================================================================
 
-# Är det jul? 1 december till 6 januari
+# Är det jul? 1 december till 1 januari
 jul_period <- function(datum = Sys.Date()) {
   m <- as.integer(format(datum, "%m")); d <- as.integer(format(datum, "%d"))
-  m == 12 || (m == 1 && d <= 6)
+  m == 12 || (m == 1 && d <= 1)
 }
 
 julspecial <- function(aktiv = jul_period(),
@@ -50,7 +50,6 @@ julspecial <- function(aktiv = jul_period(),
     .jul-tomte { position: fixed; bottom: 0; left: 0; z-index: 10000; pointer-events: none; }
     .jul-tomte-i { image-rendering: pixelated; background-repeat: no-repeat; transform-origin: 50% 100%; }
     .jul-hopp { animation: jul-hopp .3s steps(1) infinite; }
-    .jul-lutar { transform: skewX(-7deg); }
     @keyframes jul-hopp { 0% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
     .jul-ljus { position: absolute; left: 0; right: 0; bottom: -9px; height: 10px; pointer-events: none; z-index: 2; }
     .jul-ljus i { position: absolute; top: 0; width: 6px; height: 8px; border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%;
@@ -124,10 +123,19 @@ julspecial <- function(aktiv = jul_period(),
     '..RRR....RRR..',
     '..BBB....BBB..'
   ];
-  // Bygger en bildruta: ben = 'A' (stå), 'B' (isär), 'L' / 'R' (vänster / höger fot lyft, på tå), glas = solglasögon
-  function tomteRuta(ben, glas) {
+  // Bygger en bildruta: ben = 'A' (stå), 'B' (isär), 'L' / 'R' (vänster / höger fot lyft, på tå), glas = solglasögon,
+  // arm = 'V' / 'H' lyfter vänster / höger arm upp mot huvudet (den andra armen hänger kvar)
+  function tomteRuta(ben, glas, arm) {
     var r = TOMTE_A.slice(0, 14);
     if (glas) r[6] = '...WKKSSKKW...';   // två glas med näsrygg mellan
+    function lyftVanster(rr) {            // handen upp vid huvudet, ärmen diagonalt ned mot kroppen
+      rr[7] = '.S.' + rr[7].slice(3); rr[8] = '.R' + rr[8].slice(2); rr[9] = '.RR' + rr[9].slice(3);
+      rr[10] = '.RRR' + rr[10].slice(4); rr[12] = '..RRR' + rr[12].slice(5);
+      return rr;
+    }
+    function spegla(rr) { return rr.map(function (t) { return t.split('').reverse().join(''); }); }
+    if (arm === 'V') r = lyftVanster(r);
+    if (arm === 'H') r = spegla(lyftVanster(spegla(r)));
     var ben_rader = {
       A: ['..RRR....RRR..', '..BBB....BBB..'],
       B: ['...RRR..RRR...', '...BBB..BBB...'],
@@ -209,14 +217,17 @@ julspecial <- function(aktiv = jul_period(),
     requestAnimationFrame(steg);
   }
 
-  // Tomten tar ibland en vanlig promenad, ibland shufflar han (sidledes, med studs och fotvickningar) och
-  // ibland moonwalkar han (lutad, glider bakåt åt vänster med fötterna på tå). Solglasögon har han ibland, oavsett läge.
+  // Tomten tar ibland en vanlig promenad, ibland shufflar han (med studs och fotvickningar)
+  // och ibland går han och lyfter armarna växelvis.
+  // Solglasögon har han ibland, oavsett läge.
   function tomteVandrar() {
     if (!INST.tomte) return;
     var skala = 5;
-    // bildrutor: 0 A, 1 B, 2 L, 3 R utan solglasögon; 4-7 samma med solglasögon
-    var lagen = [['A', false], ['B', false], ['L', false], ['R', false], ['A', true], ['B', true], ['L', true], ['R', true]];
-    var rutor = lagen.map(function (l) { return rita(tomteRuta(l[0], l[1]), skala, true); });
+    // bildrutor: 0 A, 1 B, 2 L, 3 R utan solglasögon; 4-7 samma med solglasögon;
+    // 8-9 armrörelse (vänster / höger arm upp) utan solglasögon, 10-11 med solglasögon
+    var lagen = [['A', false], ['B', false], ['L', false], ['R', false], ['A', true], ['B', true], ['L', true], ['R', true],
+                 ['A', false, 'V'], ['B', false, 'H'], ['A', true, 'V'], ['B', true, 'H']];
+    var rutor = lagen.map(function (l) { return rita(tomteRuta(l[0], l[1], l[2]), skala, true); });
     var br = rutor[0].width, hj = rutor[0].height;
     var blad = document.createElement('canvas'); blad.width = br * rutor.length; blad.height = hj;
     var x = blad.getContext('2d'); rutor.forEach(function (c, i) { x.drawImage(c, i * br, 0); });
@@ -233,7 +244,7 @@ julspecial <- function(aktiv = jul_period(),
 
     var timer = null;
     function passage() {
-      var slump = Math.random(), lage, ruteforljd, tempo, tid, fran, till, glas;
+      var slump = Math.random(), lage, ruteforljd, tempo, tid, fran, till, glas, glasforskjutning = 4;
       var bredd = window.innerWidth;
       inre.className = 'jul-tomte-i';
       if (slump < 0.5) {                                   // promenad åt höger
@@ -241,13 +252,13 @@ julspecial <- function(aktiv = jul_period(),
       } else if (slump < 0.78) {                           // shuffle åt höger: studsar och vickar med fötterna
         lage = 'shuffle'; ruteforljd = [0, 2, 0, 3]; tempo = 150; tid = 30000; fran = -90; till = bredd + 10;
         inre.className += ' jul-hopp';
-      } else {                                             // moonwalk åt vänster, solglasögon och lutad
-        lage = 'moonwalk'; ruteforljd = [2, 3]; tempo = 450; tid = 36000; fran = bredd + 10; till = -90;
-        inre.className += ' jul-lutar';
+      } else {                                             // går åt höger och lyfter armarna växelvis
+        lage = 'armar'; ruteforljd = [8, 9]; tempo = 300; tid = 36000; fran = -90; till = bredd + 10;
+        glasforskjutning = 2;
       }
-      // Solglasögon ibland: oftast vid moonwalk (60 %), annars då och då (25 %)
-      glas = Math.random() < (lage === 'moonwalk' ? 0.6 : 0.25);
-      if (glas) ruteforljd = ruteforljd.map(function (n) { return n + 4; });
+      // Solglasögon ibland (25 %)
+      glas = Math.random() < 0.25;
+      if (glas) ruteforljd = ruteforljd.map(function (n) { return n + glasforskjutning; });
       var i = 0; clearInterval(timer);
       timer = setInterval(function () { i = (i + 1) % ruteforljd.length; ruta(ruteforljd[i]); }, tempo);
       ruta(ruteforljd[0]);
@@ -262,7 +273,6 @@ julspecial <- function(aktiv = jul_period(),
     }
     yttre.style.visibility = 'hidden';
     setTimeout(function () { yttre.style.visibility = ''; passage(); }, 2000);   // första gången efter 2 s
-    // För test: window.julTomte('moonwalk') etc. går att lägga till vid behov
   }
 
   function ljusslinga() {

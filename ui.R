@@ -102,6 +102,9 @@ shinyUI(
         .rd-valt-rad { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0; min-height: 52px; padding: 8px 0;
           font-size: var(--rd-fs-small, 0.9rem); color: var(--rd-gray-dark, #424242); }
         .rd-valt-rad b { color: var(--rd-primary); }
+        /* Kartan får ett eget stackningsområde (z-index 0), så att dess lager och reglage (upp till 1000) ligger under
+           rullgardinsmenyer som distriktsvalet. Menyerna behåller sitt vanliga z-index. */
+        #karta, #skapa_karta { position: relative; z-index: 0; }
         /* Flikfärger ur den grafiska profilen (hex-koderna finns också i rd_paletter i global.R). */
         body { --rd-primary: #158daf; }
         body[data-flik='Översikt'] { --rd-primary: #158daf; --rd-primary-light: #eaf5f9; --rd-fliktext: #fff; }
@@ -111,6 +114,7 @@ shinyUI(
         body[data-flik='Bilinnehav'] { --rd-primary: #8edded; --rd-primary-light: #eaf8fc; --rd-fliktext: #424242; }
         body[data-flik='Jämför områden'] { --rd-primary: #969696; --rd-primary-light: #f1f1f1; --rd-fliktext: #fff; }
         body[data-flik='Om'] { --rd-primary: #158daf; --rd-primary-light: #eaf5f9; --rd-fliktext: #fff; }
+        body[data-flik='Skapa område'] { --rd-primary: #ffd378; --rd-primary-light: #fff5cc; --rd-fliktext: #424242; }
                 /* Ingen färgad kant överst på korten, och ingen rand ovanför sidhuvudet */
         .rd-card--app { border-top: 0 !important; }
         .rd-header { border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
@@ -123,6 +127,8 @@ shinyUI(
         #flikval > li > a[data-value='Bilinnehav'] { --fc: #8edded; --ft: #424242; }
         #flikval > li > a[data-value='Jämför områden'] { --fc: #969696; --ft: #fff; }
         #flikval > li > a[data-value='Om'] { --fc: #158daf; --ft: #fff; }
+        #flikval > li > a[data-value='Skapa område'] { --fc: #ffd378; --ft: #424242; }
+        body[data-flik='Skapa område'] .rd-side { display: none; }
         #flikval > li.active > a, #flikval > li.active > a:hover, #flikval > li.active > a:focus {
           background: var(--rd-primary-light, #eaf5f9); color: var(--rd-gray-dark, #424242); font-weight: 600;
           border-color: transparent; border-top-color: var(--fc); }
@@ -207,7 +213,7 @@ shinyUI(
     ),
 
     # Julspecial (snö, tomte m.m.). Slås av och på med knappen på sidan. Ta bort raden när julen är över.
-    julspecial(aktiv = FALSE),
+    julspecial(),
 
     # ---- Header (matchar .rd-header i regiondalarna_ruf.css) --------------
     tags$div(
@@ -500,6 +506,7 @@ shinyUI(
                                                                      )
                            ))   # slut underflikar (tabsetPanel) och div
                   ),
+                  skapa_omrade_ui(),
                   tabPanel('Om',
                            kort("Om appen",
                                 "Lokala ekonomier visar befolkning, arbetsmarknad, inkomster, konsumtion och bilinnehav för Dalarnas distrikt. Välj distrikt och år längst upp. Distrikten kan jämföras med varandra under Jämför områden.",

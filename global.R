@@ -1,3 +1,15 @@
+# Julspecial: laddas om filen finns, annars görs julspecial() till en tom funktion så att appen startar ändå.
+# Ta bort de här raderna (och raden julspecial(...) i ui.R) när julen är över.
+if (file.exists("jul.R")) {
+  source("jul.R", encoding = "UTF-8")
+} else {
+  message("jul.R hittades inte i ", getwd(), ": julspecialen visas inte.")
+  julspecial <- function(...) NULL
+}
+
+# Fliken Skapa område (rita eget område och hämta som GeoPackage). Kräver leaflet.extras.
+source("skapa_omrade.R", encoding = "UTF-8")
+
 ## Globala inställningar för Shinyappen: lokala_ekonomier
 
 # Ladda nödvändiga paket
@@ -12,12 +24,6 @@ library(tidyr)
 library(readr)
 library(ggplot2)
 library(rdshinyappar)
-
-# jultema
-source("jul.R", encoding = "UTF-8")
-
-# ---- Telemetri (användningsstatistik, se Adminportalen) --------------------
-telemetry <- skapa_telemetry("lokala_ekonomier")
 
 options(shiny.sanitize.errors = TRUE)
 # Aldrig exponentform (1e+05) på axlar eller i tabeller
