@@ -7,7 +7,7 @@
 #   server.R:  skapa_omrade_server(input, output, session)
 #
 # Kräver paketen leaflet och leaflet.extras (ritverktygen) samt sf. leaflet.extras måste finnas på servern där
-# appen publiceras. Bakgrundskartan är OpenStreetMap. Kommungränserna kommer från appdata$kommun.
+# appen publiceras. Bakgrundskartan är OpenStreetMap. Kommungränserna kommer från Lantmäteriet (appdata$kommun_lm, tabellen lan_lm), annars från appdata$kommun.
 #
 # Filen som hämtas har en rad per område med kolumnerna
 #   omrade   unik kod (text, utan å/ä/ö och mellanslag), samma form som i flytt_egna_omraden.R
@@ -41,6 +41,49 @@ function(el, x) {
   st.textContent = '.rd-frihand a { width: auto !important; padding: 0 9px; font-size: 12px; font-weight: 600; ' +
     'line-height: 30px; color: #424242; } .rd-frihand a.rd-aktiv { background: #158daf; color: #fff; }';
   document.head.appendChild(st);
+
+  // Register över alla ritade ytor (verktygets och frihandens). Servern får hela listan som en ögonblicksbild
+  // (input <karta>_ytor) varje gång något ändras, så att den inte beror på i vilken ordning man ritar,
+  // redigerar, tar bort eller skriver namn. Rensa tar bort ytorna ur kartan härifrån.
+  var reg = [];
+  var snapTimer = null;
+  function skickaYtor() {
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(function () {
+      var feats = [];
+      reg.forEach(function (l) {
+        try { var f = l.toGeoJSON(); f.properties = { _leaflet_id: L.stamp(l) }; feats.push(f); } catch (e) {}
+      });
+      if (window.Shiny && Shiny.setInputValue)
+        Shiny.setInputValue(el.id + '_ytor', { features: feats, n: feats.length, t: Date.now() }, { priority: 'event' });
+    }, 0);
+  }
+  function laggTill(l) { if (reg.indexOf(l) < 0) reg.push(l); skickaYtor(); }
+  function tagBort(l) { var i = reg.indexOf(l); if (i >= 0) reg.splice(i, 1); skickaYtor(); }
+  map.on('draw:created', function (e) { if (e.layer) laggTill(e.layer); });
+  map.on('draw:edited', function () { skickaYtor(); });
+  map.on('draw:deleted', function (e) {
+    if (e.layers) e.layers.eachLayer(function (l) { var i = reg.indexOf(l); if (i >= 0) reg.splice(i, 1); });
+    skickaYtor();
+  });
+  function rensaAlla() {
+    reg.slice().forEach(function (l) {
+      try { if (grupp.hasLayer(l)) grupp.removeLayer(l); } catch (e) {}
+      try { map.removeLayer(l); } catch (e) {}
+    });
+    try { grupp.clearLayers(); } catch (e) {}   // även ytor som verktyget lagt i gruppen utan att vi känner till dem
+    reg = [];
+    skickaYtor();
+  }
+  window.__rdSkapa = window.__rdSkapa || {};
+  window.__rdSkapa[el.id] = { rensa: rensaAlla };
+  if (!window.__rdSkapaHandler && window.Shiny && Shiny.addCustomMessageHandler) {
+    window.__rdSkapaHandler = true;
+    Shiny.addCustomMessageHandler('skapa_rensa', function (m) {
+      var h = window.__rdSkapa && window.__rdSkapa[m.id];
+      if (h) h.rensa();
+    });
+  }
 
   var aktiv = false, ritar = false, punkter = [], linje = null, knapp = null;
   var ytstil = { color: '#e2a855', fillColor: '#ffd378', fillOpacity: 0.4, weight: 2 };
@@ -96,9 +139,7 @@ function(el, x) {
     if (enkel.length < 3) return;       // ett klick eller en kort sträcka ger ingen yta
     var yta = L.polygon(enkel, ytstil);
     grupp.addLayer(yta);
-    var f = yta.toGeoJSON();
-    f.properties = { _leaflet_id: L.stamp(yta), feature_type: 'polygon' };
-    if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue(el.id + '_draw_new_feature', f, { priority: 'event' });
+    laggTill(yta);
     vaxla(false);
   }, true);
 }
@@ -248,8 +289,14 @@ skapa_omrade_server <- function(input, output, session) {
   ytor <- reactiveValues(lista = list())   # ritade ytor, nyckel = ytans id i kartan
 
   # Kommunerna (appdata$kommun) i WGS 84, ritas som gränslinjer som kan slås av och på i kartans lagerruta
+  # Lantmäteriets kommungränser (lan_lm) används om de lästes in, annars SCB:s (appdata$kommun).
+  # Linjerna förenklas något (10 m) så att kartan går snabbt att rita.
+  kommun_kalla <- if (!is.null(appdata$kommun_lm)) "Lantmäteriet" else "SCB"
   kommun <- tryCatch({
-    k <- sf::st_zm(sf::st_transform(appdata$kommun, 4326))[c("kommunkod", "kommunnamn")]
+    kk <- if (!is.null(appdata$kommun_lm)) appdata$kommun_lm else appdata$kommun
+    k <- sf::st_zm(kk)[c("kommunkod", "kommunnamn")]
+    k <- sf::st_simplify(sf::st_transform(k, 3006), preserveTopology = TRUE, dTolerance = 10)
+    k <- sf::st_transform(k, 4326)
     k$kommunkod <- as.character(k$kommunkod)
     if (nrow(k)) k else NULL
   }, error = function(e) NULL)
@@ -303,8 +350,20 @@ skapa_omrade_server <- function(input, output, session) {
   observeEvent(input$skapa_karta_draw_deleted_features, {
     for (f in input$skapa_karta_draw_deleted_features$features) ytor$lista[[nyckel(f)]] <- NULL
   })
+  # Ögonblicksbilden från kartan (alla ytor som finns just nu) är den som gäller. Den skickas vid varje
+  # ritning, redigering, borttagning och rensning, och ersätter listan, så att resultatet inte beror på ordningen.
+  observeEvent(input$skapa_karta_ytor, {
+    ny <- list()
+    for (f in input$skapa_karta_ytor$features) {
+      g <- tryCatch(skapa_feature_till_sfg(f), error = function(e) NULL)
+      if (!is.null(g)) ny[[nyckel(f)]] <- g
+    }
+    ytor$lista <- ny
+  })
+  # Rensa: ytor som ritats med ritverktyget ligger i en FeatureGroup i webbläsaren som leafletProxy
+  # clearGroup() inte når, så ytorna tas bort av JavaScriptet i kartan (handlaren skapa_rensa).
   observeEvent(input$skapa_rensa, {
-    leafletProxy("skapa_karta") |> clearGroup("skapade")
+    session$sendCustomMessage("skapa_rensa", list(id = "skapa_karta"))
     ytor$lista <- list()
   })
 

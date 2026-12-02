@@ -213,7 +213,7 @@ shinyUI(
     ),
 
     # Julspecial (snö, tomte m.m.). Slås av och på med knappen på sidan. Ta bort raden när julen är över.
-    julspecial(),
+    julspecial(aktiv = TRUE),
 
     # ---- Header (matchar .rd-header i regiondalarna_ruf.css) --------------
     tags$div(
@@ -416,17 +416,20 @@ shinyUI(
                                                                                                  diagram = girafeOutput("hushallsstorlek_diagram"),
                                                                                                  tabell = DTOutput("hushallsstorlek_tabell"),
                                                                                                  "Antal hushåll efter antal personer i hushållet, valt år. Är det för få hushåll av en storlek slås storlekarna ihop (till exempel 6+ personer), så att inget behöver döljas. – betyder att uppgiften inte visas.",
-                                                                                                 uiOutput("status_storlek_hushall")))
+                                                                                                 uiOutput("status_storlek_hushall"))),
+                                                                                column(6, kort("Konsumtion sammanlagt",
+                                                                                               "Summan av beräknade årskostnader för hushåll, mat och hygien i distriktet, valt år. Visas som – om någon av delarna är dold.",
+                                                                                               uiOutput("kons_summering")))
                                                                               ),
                                                                               kort("Konsumtionskostnader",
                                                                                    "Konsumentverkets beräkningar av kostnader för förbrukningsvaror, kopplade på antalet hushåll och personer i distriktet. Hushåll slås ihop till större grupper (till exempel 6+ personer) när det är för få hushåll i en storlek, och kostnaden per grupp är då ett vägt medelvärde av storlekarnas kostnader. Tabellerna visar årsbelopp per grupp och en totalrad för hela distriktet längst ned. För 0 år avser kostnad per år bara ett halvår.",
                                                                                    uiOutput("status_konsumtion_hus"),
                                                                                    uiOutput("status_konsumtion_ind"),
                                                                                    tabsetPanel(id = "vy_kons", type = "pills",
-                                                                                               tabPanel("Hushåll", DTOutput("kons_hus_tabell")),
                                                                                                tabPanel("Personer per åldersgrupp",
                                                                                                         radioButtons("vis_kons", NULL, choices = visaval, inline = TRUE),
-                                                                                                        DTOutput("kons_ind_tabell"))),
+                                                                                                        DTOutput("kons_ind_tabell")),
+                                                                                               tabPanel("Hushåll", DTOutput("kons_hus_tabell"))),
                                                                                    uiOutput("notis_kons"))
                                                                      )   # slut Konsumtion
                            ))   # slut underflikar (tabsetPanel) och div

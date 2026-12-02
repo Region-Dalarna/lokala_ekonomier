@@ -1995,6 +1995,31 @@ shinyServer(function(input, output, session) {
                                grupp = if (delad) "kon"))
   })
 
+  # Summering av årskostnaden för hushåll, mat och hygien (valt distrikt och år).
+  # Strikt summa: är någon grupp dold blir delsumman NA och visas som –, så att en delsumma
+  # inte ser ut som hela summan. Könsuppdelade rader räknas inte med (bara totalraden), annars dubbleras summan.
+  output$kons_summering <- renderUI({
+    delsumma <- function(tabell, kol, filtrera_kon = FALSE) {
+      if (is.null(appdata[[tabell]]) || !kol %in% names(appdata[[tabell]])) return(NA_real_)
+      d <- nytt_urval(tabell)
+      if (filtrera_kon && "kon" %in% names(d)) d <- d[d$kon %in% "Totalt", , drop = FALSE]
+      if (!nrow(d)) return(NA_real_)
+      summa_strikt(d[[kol]])
+    }
+    hus <- delsumma("konsumtion_hus", "kostnad_per_ar_tot")
+    mat <- delsumma("konsumtion_ind", "mat_per_ar_tot", TRUE)
+    hyg <- delsumma("konsumtion_ind", "hygien_per_ar_tot", TRUE)
+    kr <- function(x) if (is.finite(x)) paste(formatC(round(x), format = "d", big.mark = " "), "kr") else "–"
+    rad <- function(namn, x, fet = FALSE) {
+      div(style = paste0("display:flex; justify-content:space-between; gap:16px; padding:6px 0; border-bottom:1px solid #e6e6e6;",
+                         if (fet) " font-weight:700; font-size:1.15em; border-bottom:none; padding-top:12px;" else ""),
+          span(namn), span(kr(x), style = "white-space:nowrap;"))
+    }
+    tot <- if (all(is.finite(c(hus, mat, hyg)))) hus + mat + hyg else NA_real_
+    div(rad("Hushåll", hus), rad("Mat", mat), rad("Hygien", hyg), rad("Sammanlagt per år", tot, fet = TRUE),
+        div(class = "rd-subtitle", style = "margin-top:8px;", dolt_not))
+  })
+
   # ---- Näringsliv: företag (arbetsställen, anställda, omsättning) ----
   ftg_klassordning <- c("0", "1-4", "5-9", "10-19", "20 +", "okand")
   antal_anst_urval <- reactive({
@@ -2192,6 +2217,36 @@ shinyServer(function(input, output, session) {
       colorNumeric(c("#a8d8ea", "#3d9cc0", "#0b5f82", "#06384f"), domain = range(v), na.color = kart_na_farg, reverse = reverse)
     }
   }
+  # Egen teckenförklaring med färggradient. leaflets inbyggda förklaring placerar siffrorna ungefär och
+  # de hamnar inte vid sina gränser. Här ritas gradienten som en CSS-gradient och varje siffra läggs med
+  # absolut position på exakt det avstånd som värdet har i skalan (högsta värdet överst).
+  kart_gradient_legend <- function(pal, v, info, titel, hojd = 200) {
+    v <- v[is.finite(v)]
+    dom <- if (min(v) < 0 && max(v) > 0) c(-1, 1) * max(abs(v)) else range(v)
+    if (diff(dom) == 0) dom <- dom + c(-0.5, 0.5)
+    steg <- seq(dom[2], dom[1], length.out = 21)                      # uppifrån och ned
+    farger <- pal(steg)
+    gradient <- paste0("linear-gradient(to bottom, ",
+                       paste0(farger, " ", round(seq(0, 100, length.out = 21), 1), "%", collapse = ", "), ")")
+    tick <- pretty(dom, n = 5)
+    tick <- tick[tick >= dom[1] - 1e-9 & tick <= dom[2] + 1e-9]
+    pos <- (dom[2] - tick) / diff(dom) * 100                           # procent från överkanten
+    fmt <- function(x) gsub("-", intToUtf8(8722), formatC(x, format = "f", digits = info$dec, big.mark = " ", decimal.mark = ","), fixed = TRUE)
+    marg <- 8                                                          # luft så att översta och understa siffran inte klipps
+    etiketter <- paste0(
+      '<div style="position:absolute; left:26px; top:', sprintf("%.3f", pos), '%; transform:translateY(-50%); ',
+      'line-height:1; font-size:12px; white-space:nowrap;">', vapply(tick, fmt, ""), '</div>',
+      '<div style="position:absolute; left:0; width:22px; top:', sprintf("%.3f", pos),
+      '%; height:0; border-top:1px solid #333;"></div>', collapse = "")
+    paste0(
+      '<div style="padding:6px 8px; min-width:120px;">',
+      '<div style="margin-bottom:8px; font-weight:600; line-height:1.25;">', titel, '</div>',
+      '<div style="position:relative; margin:', marg, 'px 0; height:', hojd, 'px; width:100%;">',
+      '<div style="position:absolute; left:0; top:0; width:20px; height:100%; background:', gradient,
+      '; border:1px solid #888; box-sizing:border-box;"></div>',
+      etiketter, '</div>',
+      '</div>')
+  }
   output$jamfor_kartstatus <- renderUI({
     d <- kart_varden()
     n_dolt <- sum(is.na(d$varde))
@@ -2258,11 +2313,9 @@ shinyServer(function(input, output, session) {
     }
     if (!is.null(pal)) {
       enhet <- if (info$enhet == "%") "%" else info$enhet
-      p <- addLegend(p, position = "bottomright", pal = kart_palett(d$varde, reverse = TRUE), values = vf, opacity = 0.9,
-                     bins = 5,
-                     title = paste0(kart_titel(), "<br/><small>", valt_ar(), ", ", enhet, "</small>"),
-                     labFormat = labelFormat(big.mark = " ", digits = info$dec,
-                                             transform = function(x) sort(x, decreasing = TRUE)))
+      p <- addControl(p, position = "bottomright", className = "info legend",
+                      html = kart_gradient_legend(pal, vf, info,
+                                                  titel = paste0(kart_titel(), "<br/><small>", valt_ar(), ", ", enhet, "</small>")))
     }
   })
   observeEvent(input$jamfor_karta_shape_click, {

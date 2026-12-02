@@ -1,7 +1,8 @@
-# Julspecial: laddas om filen finns, annars görs julspecial() till en tom funktion så att appen startar ändå.
-# Ta bort de här raderna (och raden julspecial(...) i ui.R) när julen är över.
-if (file.exists("jul.R")) {
-  source("jul.R", encoding = "UTF-8")
+# Julspecial: filen jul.R laddas om den finns (julspecial.R fungerar också), annars görs julspecial() till en tom
+# funktion så att appen startar ändå. Ta bort de här raderna (och raden julspecial(...) i ui.R) när julen är över.
+jul_fil <- Filter(file.exists, c("jul.R", "julspecial.R"))[1]
+if (!is.na(jul_fil)) {
+  source(jul_fil, encoding = "UTF-8")
 } else {
   message("jul.R hittades inte i ", getwd(), ": julspecialen visas inte.")
   julspecial <- function(...) NULL
@@ -1050,7 +1051,7 @@ skapa_exempeldata <- function() {
   c(
     list(
       omraden = omraden, flytt_summering = flytt, utbildning = utbildning,
-      distrikt = NULL, kommun = NULL, exempeldata = TRUE,
+      distrikt = NULL, kommun = NULL, kommun_lm = NULL, exempeldata = TRUE,
       kalla = "Syntetiska exempeldata – inte statistik om Dalarna"
     ),
     skapa_exempeltabeller(omraden)
@@ -1205,6 +1206,38 @@ forbered_kommungeometri <- function(geo) {
   sf::st_make_valid(ut)
 }
 
+# Lantmäteriets kommungränser (tabellen lan_lm i geodatabasen) för kartan under Skapa område.
+# Schema och kolumnnamn slås upp i databasen (information_schema) i stället för att antas, och länet
+# filtreras på kommunkod som börjar med länskoden. Går något fel returneras NULL och Skapa område
+# använder SCB:s kommungeometri (appdata$kommun) i stället.
+hamta_kommun_lm <- function(con_geo, lanskod, tabell = "lan_lm") {
+  if (is.null(con_geo)) return(NULL)
+  tryCatch({
+    t <- DBI::dbGetQuery(con_geo, paste0(
+      "SELECT table_schema, table_name FROM information_schema.tables WHERE table_name ILIKE '", tabell, "'"))
+    if (!nrow(t)) { message("lan_lm: tabellen hittades inte i geodatabasen."); return(NULL) }
+    schema <- if ("karta" %in% t$table_schema) "karta" else t$table_schema[1]
+    namn <- t$table_name[t$table_schema == schema][1]
+    kol <- DBI::dbGetQuery(con_geo, paste0(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = '", schema,
+      "' AND table_name = '", namn, "'"))$column_name
+    message("lan_lm: ", schema, ".", namn, " med kolumnerna ", paste(kol, collapse = ", "))
+    kodkol <- grep("^(kommunkod|kommun_kod|kommunkod_tx|knkod|kn_kod|kommunid|kommun_id|kommunkod_t?x?)$", kol,
+                   ignore.case = TRUE, value = TRUE)[1]
+    lankol <- grep("^(lanskod_tx|lanskod|lankod|lan_kod|lanskod_t?x?)$", kol, ignore.case = TRUE, value = TRUE)[1]
+    where <- if (!is.na(lankol)) paste0("WHERE ", lankol, "::text = '", lanskod, "'")
+    else if (!is.na(kodkol)) paste0("WHERE ", kodkol, "::text LIKE '", lanskod, "%'")
+    else NULL
+    geo <- if (is.null(where)) rdgis::postgis_postgistabell_till_sf(con_geo, schema, namn)
+    else rdgis::postgis_postgistabell_till_sf(con_geo, schema, namn, query = where)
+    if (is.null(geo) || !nrow(geo)) { message("lan_lm: inga rader för länet."); return(NULL) }
+    ut <- forbered_kommungeometri(geo)
+    # Kommunkoden kan sakna kolumn (kommunkod = NA); då filtreras inget mer och namnet får räcka.
+    if (!all(is.na(ut$kommunkod))) ut <- ut[!is.na(ut$kommunkod) & startsWith(ut$kommunkod, lanskod), ]
+    if (!nrow(ut)) NULL else ut
+  }, error = function(e) { message("lan_lm: ", conditionMessage(e)); NULL })
+}
+
 hamta_appdata_db <- function(inst = ale_inst) {
   # Två uppkopplingar: sekretess för tabellerna i schemat ale, geodata för kartor.
   con_sek <- rdshinyappar::shiny_uppkoppling_las(db_name = inst$db_name_sek,
@@ -1285,6 +1318,8 @@ hamta_appdata_db <- function(inst = ale_inst) {
     rdgis::postgis_postgistabell_till_sf(con_geo, "karta", "kommun_scb",
                                          query = paste0("WHERE lanskod_tx = '", inst$lanskod, "'")),
     error = function(e) { message("Kommungeometri: ", conditionMessage(e)); NULL })
+
+  kommun_lm <- hamta_kommun_lm(con_geo, inst$lanskod)
 
   # Distriktslistan byggs av de tabeller som definierar distrikten. bilar_distrikt ingår inte:
   # den kan innehålla koder utanför Dalarna (exklaver som ligger under en annan kommun), och
@@ -1386,7 +1421,7 @@ hamta_appdata_db <- function(inst = ale_inst) {
     list(
       omraden = data.frame(omrade = koder, namn = namn, kommunkod = kommunkod, stringsAsFactors = FALSE),
       flytt_summering = flytt, utbildning = utb,
-      distrikt = geo_distrikt, kommun = geo_kommun, kommun_utanfor = kommun_utanfor, exempeldata = FALSE,
+      distrikt = geo_distrikt, kommun = geo_kommun, kommun_lm = kommun_lm, kommun_utanfor = kommun_utanfor, exempeldata = FALSE,
       kalla = "Källa: Dalarnas mikrodatabas (SCB), bearbetning av Samhällsanalys, Region Dalarna",
       tabellfel = tab$fel,
       flaggor = c(tab$flaggor,
