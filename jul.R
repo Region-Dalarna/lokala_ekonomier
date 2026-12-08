@@ -8,31 +8,34 @@
 # och valet sparas i webbläsaren. Den som har aktiverat "minska rörelse" i sitt system får inga animationer.
 #
 # Användning:
-#   1. I global.R:   source("julspecial.R", encoding = "UTF-8")
+#   1. I global.R:   source("jul.R", encoding = "UTF-8")
 #   2. I ui.R, inuti fluidPage(...):   julspecial()
 #
 # Som standard är den på 1 december till 6 januari. Tvinga på eller av med argumentet:
 #   julspecial(aktiv = TRUE)     # alltid på (bra för att testa)
 #   julspecial(aktiv = FALSE)    # helt borttagen
-# Snabb avstängning utan att ändra koden: knappen "Julspecial" i sidans hörn.
+#   julspecial(startar_pa = TRUE) # på från början (standard är av, så att besökaren själv slår på den)
+# Av och på utan att ändra koden: knappen "Julspecial" i sidans hörn.
 # =============================================================================
 
-# Är det jul? 1 december till 1 januari
+# Är det jul? 1 december till 6 januari
 jul_period <- function(datum = Sys.Date()) {
   m <- as.integer(format(datum, "%m")); d <- as.integer(format(datum, "%d"))
-  m == 12 || (m == 1 && d <= 1)
+  m == 12 || (m == 1 && d <= 6)
 }
 
 julspecial <- function(aktiv = jul_period(),
                        snoflingor = 70,       # antal snöflingor (0 = ingen snö)
                        tomte = TRUE,          # tomten som vandrar över skärmen
                        ljusslinga = TRUE,     # blinkande lampor under sidhuvudet
-                       gran = TRUE) {         # gran och paket i sidfoten
+                       gran = TRUE,           # gran och paket i sidfoten
+                       startar_pa = FALSE) {  # FALSE: av från början, besökaren slår på den med knappen
   if (!isTRUE(aktiv)) return(NULL)
 
   # Inställningar skickas till JavaScript
-  inst <- sprintf("{snoflingor: %d, tomte: %s, ljusslinga: %s, gran: %s}",
-                  as.integer(snoflingor), tolower(isTRUE(tomte)), tolower(isTRUE(ljusslinga)), tolower(isTRUE(gran)))
+  inst <- sprintf("{snoflingor: %d, tomte: %s, ljusslinga: %s, gran: %s, startarPa: %s}",
+                  as.integer(snoflingor), tolower(isTRUE(tomte)), tolower(isTRUE(ljusslinga)), tolower(isTRUE(gran)),
+                  tolower(isTRUE(startar_pa)))
 
   css <- "
     #jul-knapp { position: fixed; left: 12px; bottom: 12px; z-index: 10001; padding: 4px 12px; font-size: 12px;
@@ -327,11 +330,15 @@ julspecial <- function(aktiv = jul_period(),
   }
 
   function start() {
-    // 'jul_special_av' = '1' betyder att besökaren har stängt av julen
-    document.body.classList.toggle('jul-pa', lasa() !== '1');
-    skapaKnapp(); snow(); tomteVandrar();
-    if (INST.ljusslinga) ljusslinga();
-    luva(); granIFoten(); notis();
+    // Sparat val i webbläsaren: '0' = besökaren har slagit på julen, '1' = har stängt av den.
+    // Har besökaren inte valt något gäller standardläget (startar_pa i julspecial()).
+    var sparat = lasa();
+    document.body.classList.toggle('jul-pa', sparat === null ? !!INST.startarPa : sparat === '0');
+    // Varje del körs för sig: ett fel i en del (som skrivs i webbläsarens konsol) stoppar inte de andra
+    function sakert(namn, f) { try { f(); } catch (e) { if (window.console) console.warn('julspecial: ' + namn + ' misslyckades', e); } }
+    sakert('knapp', skapaKnapp); sakert('snö', snow); sakert('tomte', tomteVandrar);
+    if (INST.ljusslinga) sakert('ljusslinga', ljusslinga);
+    sakert('luva', luva); sakert('gran', granIFoten); sakert('notis', notis);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

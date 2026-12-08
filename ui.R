@@ -48,6 +48,13 @@ shinyUI(
         .tab-content { padding-top: 16px; }
         /* Kort notis under diagram och tabeller när värden är dolda */
         .rd-notis { font-size: var(--rd-fs-small, 0.85rem); color: var(--rd-gray, #6c6c6c); margin-top: 8px; }
+        /* Nedladdningsknappen på tabeller: diskret, fäller ut valet CSV eller Excel */
+        .dt-buttons { margin-bottom: 6px; }
+        .dt-buttons .dt-button.rd-ladda-ner { background: transparent !important; background-image: none !important;
+          border: 1px solid #d0d0d0; border-radius: 6px; box-shadow: none; color: var(--rd-primary, #158daf);
+          font-size: 0.85rem; padding: 2px 12px; }
+        .dt-buttons .dt-button.rd-ladda-ner:hover { background: var(--rd-primary-light, #eaf5f9) !important; }
+        div.dt-button-collection .dt-button { font-size: 0.85rem; padding: 4px 14px; }
         /* Tabeller med könen som kolumngrupper: en tunn linje där varje grupp börjar */
         table.dataTable th.grupp-start, table.dataTable td.grupp-start { border-left: 1px solid #c9c9c9; }
         /* Rad där korten ska vara lika höga (startfliken: karta och flyttnetto) */
@@ -232,6 +239,10 @@ shinyUI(
     if (appdata$exempeldata)
       div(class = "rd-info", role = "status",
           "Demonstrationsläge: alla värden och distriktsnamn är syntetiska, inte statistik om Dalarna."),
+    # Meddelande om att appen är under utveckling, visas på alla flikar
+    div(class = "rd-info", role = "status",
+        tags$strong("Appen är under utveckling. "),
+        "Uppgifter, tabeller och funktioner kan ändras, och vissa delar kan vara ofullständiga."),
     # Allt innehåll ligger i en kolumn med luft på sidorna
     div(class = "rd-innehall",
         div(class = "rd-layout",
@@ -253,21 +264,15 @@ shinyUI(
                   id = 'flikval',
                   tabPanel('Översikt',
                            uiOutput("nyckeltal"),
-                           kort("Flyttnetto per åldersgrupp",
-                                "Inflyttade minus utflyttade för valt år.",
-                                uiOutput("status_flytt_alder"),
-                                radioButtons("vis_flytt", NULL, choices = visaval, inline = TRUE),
-                                girafeOutput("flytt_alder_diagram"),
-                                uiOutput("notis_flytt_alder_oversikt"))
+                           kort("Flyttnetto per år",
+                                "Inflyttade minus utflyttade i valt distrikt. Valt år har starkare färg.",
+                                girafeOutput("flyttnetto_ar_diagram"))
                   ),
                   tabPanel('Befolkning',
                            vykort("Befolkningsutveckling", "vy_bef", efter = uiOutput("notis_flytt_serie"),
                                   diagram = tagList(
                                     fluidRow(
-                                      column(6, radioButtons("vis_bef", "Befolkningsutveckling", choices = visaval, inline = TRUE)),
-                                      column(6, radioButtons("bef_skala", "Inflyttade och utflyttade",
-                                                             choices = c("Samma skala i alla distrikt", "Anpassad efter distriktet"),
-                                                             inline = TRUE))
+                                      column(6, radioButtons("vis_bef", "Befolkningsutveckling", choices = visaval, inline = TRUE))
                                     ),
                                     fluidRow(
                                       column(6, girafeOutput("befolkning_diagram")),
@@ -276,11 +281,6 @@ shinyUI(
                                   tabell = DTOutput("flytttabell"),
                                   "Hela tidsserien för valt distrikt, valt år markerat. Uppdelningen på kön gäller befolkningen; inflyttade och utflyttade saknar uppdelning på kön och visas alltid som Totalt.",
                                   uiOutput("status_flytt_serie_ar")),
-                           kort("Flytt per åldersgrupp",
-                                "Totalt, eller uppdelat på kvinnor och män. Inflyttade, utflyttade och flyttnetto visas bredvid varandra för valt år.",
-                                radioButtons("vis_flytt_tabell", NULL, choices = visaval, inline = TRUE),
-                                DTOutput("flytt_alder_valt_ar"),
-                                uiOutput("notis_flytt_alder_tabell")),
                            vykort("Civilstånd", "vy_civil", efter = uiOutput("notis_civil"),
                                   diagram = girafeOutput("civil_diagram"),
                                   tabell = DTOutput("civil_tabell"),
@@ -291,6 +291,8 @@ shinyUI(
                   tabPanel('Arbetsmarknad och näringsliv',
                            div(class = 'rd-underflikar', tabsetPanel(id = 'arbm_ftg', type = 'pills',
                                                                      tabPanel('Arbetsmarknad',
+                                                                              div(class = "rd-notis", style = "margin: 0 0 12px 0;",
+                                                                                  "Åldersgrupper och kön röjandegranskas var för sig och summerar därför inte alltid exakt mot varandra. Se fliken Om."),
                                                                               fluidRow(
                                                                                 column(6, kort("Förvärvsarbetande efter näringsgren och sektor",
                                                                                                "Rader inom näringsgren och sektor kan överlappa varandra och ska inte summeras över rader.",
@@ -307,6 +309,7 @@ shinyUI(
                                                                               fluidRow(
                                                                                 # Tre vyer av samma data; bubbeldiagrammet visas först. Bubblornas yta är proportionell mot antalet.
                                                                                 column(12, kort("Antal förvärvsarbetande",
+                                                                                                "Förvärvsarbetande är personer som är 16 år eller äldre, inklusive egenföretagare, och räknas efter var de bor, inte var de arbetar. Näringsgren är den som arbetsstället har. Siffrorna är därför inte jämförbara med antalet anställda i fliken Näringsliv, som räknas efter var arbetsstället ligger.",
                                                                                                 tabsetPanel(id = "vy_syss", type = "pills",
                                                                                                             tabPanel("Bubbeldiagram", plotOutput("syss_cirkel_diagram", height = "620px")),
                                                                                                             tabPanel("Stapeldiagram", girafeOutput("syss_kon_diagram")),
@@ -324,7 +327,7 @@ shinyUI(
                                                                                                         tabell = DTOutput("arbm_alder_tabell"),
                                                                                                         "Valt år.",
                                                                                                         uiOutput("status_sysselsattning_alder"))),
-                                                                                       column(6, vykort("Utbildningsnivå", "vy_utb", efter = uiOutput("notis_utb"),
+                                                                                       column(6, vykort("Utbildningsnivå (25–65 år)", "vy_utb", efter = uiOutput("notis_utb"),
                                                                                                         diagram = girafeOutput("utbildning"),
                                                                                                         tabell = DTOutput("utbildningstabell"),
                                                                                                         "Antal eller andel av alla personer i åldersgruppen (inklusive uppgift saknas). Y-axeln för antal är densamma för alla år i valt distrikt. Tabellen visar alla kön för valt år. Åldersavgränsningen behöver bekräftas före användning av riktig statistik.",
@@ -353,12 +356,12 @@ shinyUI(
                                                                               vykort("Arbetsställen efter antal anställda", "vy_antal_anst", efter = uiOutput("notis_antal_anst"),
                                                                                      diagram = girafeOutput("antal_anst_diagram"),
                                                                                      tabell = DTOutput("antal_anst_tabell"),
-                                                                                     "Antal arbetsställen per storleksklass i valt distrikt och år. Antal företag redovisas inte.",
+                                                                                     "Fliken visar näringslivet, det vill säga verksamhet som bedrivs på en marknad, oavsett om ägaren är privat eller offentlig. Hit hör till exempel industri, handel, bygg, banker och försäkringsbolag samt kommunala bostadsbolag och annan affärsverksamhet som ägs av stat eller kommun. Offentlig förvaltning (kommun, region och stat), föreningar och andra icke-vinstdrivande organisationer ingår inte. Antal arbetsställen per storleksklass i valt distrikt och år. Antal företag redovisas inte.",
                                                                                      uiOutput("status_antal_anstallda")),
                                                                               vykort("Näringsgrenar", "vy_bransch", efter = uiOutput("notis_bransch"),
                                                                                      diagram = girafeOutput("bransch_diagram"),
                                                                                      tabell = DTOutput("bransch_tabell"),
-                                                                                     "Arbetsställen och anställda per näringsgren (avdelning) i valt distrikt och år. Totalt visas i tabellen.",
+                                                                                     "Arbetsställen och anställda per näringsgren (avdelning) i valt distrikt och år. Anställda räknas efter var arbetsstället ligger, inte var de bor, och egenföretagare ingår inte. Siffrorna är därför inte jämförbara med antalet förvärvsarbetande i fliken Arbetsmarknad.",
                                                                                      uiOutput("status_foretag_bransch"),
                                                                                      radioButtons("bransch_matt", NULL, choices = c("Antal arbetsställen" = "antal_arbetsstallen",
                                                                                                                                     "Anställda" = "anstallda"), inline = TRUE)),
@@ -380,7 +383,7 @@ shinyUI(
                                                                                        column(6, vykort("Inkomst per åldersgrupp", "vy_ink", efter = uiOutput("notis_ink"),
                                                                                                         diagram = girafeOutput("inkomst_diagram"),
                                                                                                         tabell = DTOutput("inkomst_tabell"),
-                                                                                                        "Disponibel inkomst avser familjen och är ingen individuell inkomst. Y-axeln är fast för alla kön och år i valt distrikt. Totalt läses ur tabellen; appen summerar inte över kön.",
+                                                                                                        "Disponibel inkomst avser familjen och är ingen individuell inkomst. Åldersgruppen omfattar alla personer i gruppen, oavsett om de arbetar, och medel och median visas bara för grupper från 18 år. Visas ingen siffra är för få personer bakom värdet. Y-axeln är fast för alla kön och år i valt distrikt. Totalt läses ur tabellen; appen summerar inte över kön.",
                                                                                                         uiOutput("status_inkomst"),
                                                                                                         fluidRow(
                                                                                                           column(6, selectInput("ink_matt", "Inkomstmått", choices = inkomstmatt)),
@@ -401,7 +404,7 @@ shinyUI(
                                                                                        column(6, vykort("Sammanräknad förvärvsinkomst", "vy_samink", efter = uiOutput("notis_samink"),
                                                                                                         diagram = girafeOutput("samink_diagram"),
                                                                                                         tabell = DTOutput("samink_tabell"),
-                                                                                                        "Personer 16 år och äldre, per åldersgrupp, valt år. Det här är inkomst av arbete, inte familjens disponibla inkomst. – betyder att uppgiften inte visas.",
+                                                                                                        "Personer 16 år och äldre, per åldersgrupp, valt år. Personer utan förvärvsarbete ingår och räknas med noll i inkomst av arbete. Det här är inkomst av arbete, inte familjens disponibla inkomst. – betyder att uppgiften inte visas, till exempel när för få personer ligger bakom värdet.",
                                                                                                         uiOutput("status_sammanraknad_forv_inkomst"),
                                                                                                         fluidRow(
                                                                                                           column(6, selectInput("samink_matt", "Mått",
@@ -474,7 +477,7 @@ shinyUI(
                                                                               vykort("Befolkningsförändring över år", "vy_bef_jamfor",
                                                                                      diagram = girafeOutput("bef_jamfor_diagram"),
                                                                                      tabell = DTOutput("bef_jamfor_tabell"),
-                                                                                     "Varje distrikt jämförs med sitt första år i serien. Valt distrikt är mörkblått och övriga är grå.",
+                                                                                     "Varje distrikt jämförs med sitt första år i serien. Valt distrikt är mörkgrått och övriga är grå.",
                                                                                      radioButtons("bef_jamfor_matt", NULL,
                                                                                                   choices = c("Procent sedan första året", "Förändring i antal personer"),
                                                                                                   inline = TRUE))
@@ -514,21 +517,42 @@ shinyUI(
                            kort("Om appen",
                                 "Lokala ekonomier visar befolkning, arbetsmarknad, inkomster, konsumtion och bilinnehav för Dalarnas distrikt. Välj distrikt och år längst upp. Distrikten kan jämföras med varandra under Jämför områden.",
                                 p(tags$strong("Data. "),
-                                  "Uppgifterna bygger på individ- och hushållsdata ur Dalarnas mikrodatabas (SCB), bearbetade av Samhällsanalys, Region Dalarna. ",
-                                  "Tabellerna är sammanställda per distrikt och år. Befolkning och flytt, civilstånd, utbildning, sysselsättning, ",
-                                  "pendling, inkomster och hushåll kommer från mikrodatabasen. Bilinnehavet kommer från fordonsstatistik och ",
-                                  "konsumtionskostnaderna från Konsumentverkets beräkningar av kostnader för förbrukningsvaror, ",
-                                  "kopplade på antalet personer och hushåll i distriktet. Kartan använder distriktens gränser från Region Dalarnas geodata."),
+                                  "Uppgifterna kommer från SCB:s mikrodata som har bearbetats av Samhällsanalys, Region Dalarna, ",
+                                  "och är sammanställda per distrikt och år. Konsumtionskostnaderna kommer från Konsumentverkets beräkningar, ",
+                                  "kopplade på antalet personer och hushåll i distriktet. Kartan använder distriktsgränser."),
                                 p(tags$strong("Röjandekontroll. "),
                                   "Alla tabeller granskas innan de läggs in, och appen gör ingen egen granskning. Granskningen följer dessa principer:"),
                                 tags$ul(
                                   tags$li("Distrikt med få invånare visas inte alls."),
-                                  tags$li("Små antal döljs och visas som –. Andelar som bygger på för få personer döljs också."),
-                                  tags$li("När ett dolt värde annars skulle kunna räknas fram av summan döljs ytterligare ett värde. Därför kan ett värde saknas även när det själv inte är litet."),
+                                  tags$li("Små antal är slumpmässigt avrundade, så att enskilda personer inte går att urskilja. Tal från 3 och uppåt visas exakta."),
+                                  tags$li("Totaler är summor av de avrundade delarna och kan därför skilja sig något från de verkliga värdena."),
+                                  tags$li("Tabeller som delar upp samma uppgifter på olika sätt, till exempel på åldersgrupp och på kön, röjandegranskas var för sig och summerar därför inte alltid exakt mot varandra."),
+                                  tags$li("Andelar är beräknade på de avrundade antalen. Staplar som visar en fördelning summerar alltid till 100 %. Andelar som bygger på för få personer visas inte."),
                                   tags$li("Medel- och medianvärden visas inte när de bygger på för få personer."),
-                                  tags$li("Hushåll slås ihop till större grupper (till exempel 6+ personer) när det är för få hushåll i en storlek.")),
-                                p("Orsaken till att ett värde är dolt redovisas inte. Summor över flera rader eller områden räknas inte ut i appen ",
-                                  "om något värde är dolt, utan visas då som –. Totalerna för befolkningen skyddas så långt det går.")),
+                                  tags$li("Hushåll slås ihop till större grupper (till exempel 6+ personer) när det är för få hushåll i en storlek."),
+                                  tags$li("Företag: antal arbetsställen visas exakta. Uppgifter om anställda och omsättning döljs eller avrundas när de skulle kunna avslöja uppgifter om enskilda företag.")),
+                                p(tags$strong("Vad det kan innebära. "),
+                                  "Samma uppgift kan därför skilja sig något mellan två tabeller, till exempel antalet förvärvsarbetande efter åldersgrupp och efter kön, eller en total jämfört med summan av delarna. ",
+                                  "I små distrikt kan enskilda grupper variera mer mellan år än de gör i verkligheten, och antalet grupper med uppgifter, till exempel näringsgrenar, kan bli något större eller mindre. ",
+                                  "Ju fler personer en grupp omfattar, desto mindre betydelse har avrundningen. Jämför därför gärna större grupper och flera år i stället för enskilda små celler."),
+                                p("Orsaken till att ett värde saknas redovisas inte. Summor över flera rader eller områden räknas inte ut i appen ",
+                                  "om något värde saknas, utan visas då som –. Summor av flera distrikt blir summor av avrundade tal och kan därför avvika något från de verkliga värdena.")),
+                           kort("Konsumtionskostnader",
+                                p("Konsumtionskostnaderna bygger på Konsumentverkets beräkningar för hur mycket pengar ett hushåll kan behöva lägga på mat och andra saker. ",
+                                  "I sammanställningen finns matkostnader och personlig hygien (t ex tvål, tandkräm) exklusive tandvård och klippning för olika åldersgrupper ",
+                                  "samt gemensamma förbrukningsvaror (t ex tvättmedel, toalettpapper) utifrån hushållsstorlek. ",
+                                  "För mer detaljer se ",
+                                  tags$a(href = "https://publikationer.konsumentverket.se/privatekonomi/beraknade-hushallskostnader", target = "_blank", rel = "noopener",
+                                         "Beräknade hushållskostnader | Publikationer - Konsumentverket"), ".")),
+                           kort("Näringsliv",
+                                "Fliken Näringsliv visar verksamhet som bedrivs på en marknad, oavsett om ägaren är privat eller offentlig. Avgränsningen görs efter företagets institutionella sektor.",
+                                tags$ul(
+                                  tags$li(tags$strong("Ingår: "), "företag inom industri, handel, bygg, banker och försäkring, enskilda näringsidkare samt statligt och kommunalt ägda bolag som säljer sina tjänster på en marknad, till exempel kommunala bostadsbolag."),
+                                  tags$li(tags$strong("Ingår inte: "), "offentlig förvaltning, inklusive bolag som till största delen finansieras med skattemedel, samt föreningar och andra ideella organisationer."),
+                                  tags$li("Läs mer i ",
+                                          tags$a(href = "https://www.scb.se/dokumentation/klassifikationer-och-standarder/indelning-av-institutionella-standarder/", target = "_blank", rel = "noopener",
+                                                 "SCB:s standard för institutionell sektorindelning, INSEKT 2014"), "."),
+                                  tags$li("Sektorerna under Arbetsmarknad bygger på den sektor som individens arbetsgivare tillhör i SCB:s register för individer, och har en annan indelning än fliken Näringsliv, som utgår från företagens institutionella sektor (INSEKT 2014). Gruppen Privat sektor under Arbetsmarknad omfattar därför även övriga organisationer, till exempel föreningar, och går inte att jämföra rakt av med fliken Näringsliv."))),
                            kort("Att tänka på",
                                 tags$ul(
                                   tags$li("Disponibel inkomst avser familjen och är ingen individuell inkomst. Sammanräknad förvärvsinkomst avser inkomst av arbete."),
@@ -537,6 +561,10 @@ shinyUI(
                                   tags$li("Bilinnehavet gäller personbilar i trafik per distrikt och drivmedel.")))
                   )
                 )))),
+
+    # ---- Notis om avrundning, gäller alla flikar -----------------------------
+    tags$div(class = 'rd-innehall', style = 'padding-top: 0; padding-bottom: 16px;',
+             tags$p(class = 'rd-notis', avrund_not)),
 
     # ---- Footer (matchar .rd-footer i regiondalarna_ruf.css) --------------
     tags$div(

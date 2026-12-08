@@ -20,6 +20,11 @@
 # rymmer beror på var den ligger. Sätt till 0 för att stänga av den extra varningen.
 SKAPA_VARNA_UNDER_KM2 <- 0.5
 
+# Export av egna områden. FALSE = funktionen är avstängd i nuläget: kartan och ritverktygen finns kvar,
+# men knappen för att hämta filen är inaktiv (och själva nedladdningen stoppas även om någon anropar den direkt).
+# Sätt till TRUE när det går att göra om egna områden till tabeller med röjandegranskning.
+SKAPA_EXPORT_AKTIV <- FALSE
+
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
 # Frihandsritning: en knapp "Frihand" i kartan. Med den aktiv håller man ned musknappen (eller fingret) och drar
@@ -248,6 +253,10 @@ skapa_omrade_ui <- function() {
         h2("Skapa eget område"),
         div(class = "rd-subtitle",
             "Rita ett eget geografiskt område i kartan och hämta det som en GeoPackage-fil."),
+        if (!SKAPA_EXPORT_AKTIV)
+          div(class = "rd-varning", role = "alert",
+              tags$strong("Funktionen är avstängd i nuläget. "),
+              "Det går inte att skapa och hämta egna områden just nu. Du kan titta i kartan, men filen kan inte hämtas."),
         div(class = "rd-varning", role = "alert",
             tags$strong("Välj inte för små områden. "),
             "Statistik för ett eget område måste röjandegranskas innan den kan redovisas. Är området litet, med få invånare, ",
@@ -405,7 +414,7 @@ skapa_omrade_server <- function(input, output, session) {
   # Knappen visas först när det finns något att hämta
   output$skapa_nedladdning <- renderUI({
     b <- bygget()
-    if (identical(b$status, "ok"))
+    if (SKAPA_EXPORT_AKTIV && identical(b$status, "ok"))
       downloadButton("skapa_ladda_ner", "Hämta som GeoPackage", class = "btn-primary", style = "width: 100%;")
     else
       tags$button(type = "button", class = "btn btn-default", disabled = "disabled", style = "width: 100%;",
@@ -415,6 +424,7 @@ skapa_omrade_server <- function(input, output, session) {
   output$skapa_ladda_ner <- downloadHandler(
     filename = function() paste0(skapa_filnamn(input$skapa_namn), ".gpkg"),
     content = function(file) {
+      req(SKAPA_EXPORT_AKTIV)   # avstängd: ingen fil lämnas ut
       b <- bygget()
       req(identical(b$status, "ok"))
       tmp <- tempfile(fileext = ".gpkg")
