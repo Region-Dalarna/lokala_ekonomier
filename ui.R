@@ -408,7 +408,7 @@ shinyUI(
                                                                                        column(6, vykort("Sammanräknad förvärvsinkomst", "vy_samink", efter = uiOutput("notis_samink"),
                                                                                                         diagram = girafeOutput("samink_diagram"),
                                                                                                         tabell = DTOutput("samink_tabell"),
-                                                                                                        "Personer 16 år och äldre, per åldersgrupp, valt år. Personer utan förvärvsarbete ingår och räknas med noll i inkomst av arbete. Det här är inkomst av arbete, inte disponibel inkomst. – betyder att uppgiften inte visas, till exempel när för få personer ligger bakom värdet.",
+                                                                                                        "Personer 16 år och äldre, per åldersgrupp, valt år.",
                                                                                                         uiOutput("status_sammanraknad_forv_inkomst"),
                                                                                                         fluidRow(
                                                                                                           column(6, selectInput("samink_matt", "Mått",
