@@ -1625,7 +1625,7 @@ shinyServer(function(input, output, session) {
   # ur rddiagram. Funktionen returnerar ett statiskt ggplot-objekt (inte girafe), så diagrammet
   # saknar hovringsruta. Filsparning och logga stängs av här:
   # färgerna kommer från appens egen färgkodning (samma som staplarna).
-  output$syss_cirkel_diagram <- renderPlot({
+  syss_cirkel_plot <- reactive({
     validate(need(requireNamespace("rddiagram", quietly = TRUE) &&
                     requireNamespace("packcircles", quietly = TRUE) &&
                     requireNamespace("ggforce", quietly = TRUE),
@@ -1677,7 +1677,16 @@ shinyServer(function(input, output, session) {
                                  character(1)), ordning)
     suppressMessages(p + ggplot2::scale_fill_manual(values = palett, name = NULL,
                                                     breaks = ordning, labels = etiketter))
-  }, res = 96)
+  })
+  output$syss_cirkel_diagram <- renderPlot(syss_cirkel_plot(), res = 96)
+  # Bubbeldiagrammet har ingen verktygsfält som de andra diagrammen, så det får en egen nedladdning som PNG.
+  # Bilden är samma diagram med distrikt, källa och röjandetext i bildtexten.
+  output$syss_cirkel_ladda <- downloadHandler(
+    filename = function() paste0("lokala_ekonomier_", fil_slug(valt_namn()), "_sysselsatta_", valt_ar(), ".png"),
+    content = function(file) {
+      ggplot2::ggsave(file, plot = syss_cirkel_plot(), width = 11, height = 6.5, dpi = 150, bg = "white")   # ungefär samma proportioner som på skärmen (620 px hög)
+    },
+    contentType = "image/png")
   output$syss_kon_tabell <- renderDT({
     if (is.null(appdata$sysselsattning_kon)) return(visa_tabell(tom_tabell()))
     df <- syss_kon_urval()
@@ -1897,7 +1906,7 @@ shinyServer(function(input, output, session) {
                                grupp = if (delad) "kon"))
   })
 
-  # Summering av årskostnaden för hushåll, mat och hygien (valt distrikt och år).
+  # Summering av årskostnaden för förbrukningsvaror för hushåll, mat och hygien (valt distrikt och år).
   # Strikt summa: är någon grupp dold blir delsumman NA och visas som –, så att en delsumma
   # inte ser ut som hela summan. Könsuppdelade rader räknas inte med (bara totalraden), annars dubbleras summan.
   output$kons_summering <- renderUI({
@@ -1918,7 +1927,7 @@ shinyServer(function(input, output, session) {
           span(namn), span(kr(x), style = "white-space:nowrap;"))
     }
     tot <- if (all(is.finite(c(hus, mat, hyg)))) hus + mat + hyg else NA_real_
-    div(rad("Hushåll", hus), rad("Mat", mat), rad("Hygien", hyg), rad("Sammanlagt per år", tot, fet = TRUE),
+    div(rad("Förbrukningsvaror för hushåll", hus), rad("Mat", mat), rad("Hygien", hyg), rad("Sammanlagt per år", tot, fet = TRUE),
         div(class = "rd-subtitle", style = "margin-top:8px;", dolt_not))
   })
 

@@ -54,6 +54,10 @@ shinyUI(
           border: 1px solid #d0d0d0; border-radius: 6px; box-shadow: none; color: var(--rd-primary, #158daf);
           font-size: 0.85rem; padding: 2px 12px; }
         .dt-buttons .dt-button.rd-ladda-ner:hover { background: var(--rd-primary-light, #eaf5f9) !important; }
+        /* Nedladdningsknappen under bubbeldiagrammet: samma diskreta utseende som på tabellerna */
+        .btn.rd-ladda-bild { background: transparent; border: 1px solid #d0d0d0; border-radius: 6px; box-shadow: none;
+          color: var(--rd-primary, #158daf); font-size: 0.85rem; padding: 2px 12px; margin-top: 6px; }
+        .btn.rd-ladda-bild:hover, .btn.rd-ladda-bild:focus { background: var(--rd-primary-light, #eaf5f9); color: var(--rd-primary, #158daf); }
         div.dt-button-collection .dt-button { font-size: 0.85rem; padding: 4px 14px; }
         /* Tabeller med könen som kolumngrupper: en tunn linje där varje grupp börjar */
         table.dataTable th.grupp-start, table.dataTable td.grupp-start { border-left: 1px solid #c9c9c9; }
@@ -311,7 +315,8 @@ shinyUI(
                                                                                 column(12, kort("Antal förvärvsarbetande",
                                                                                                 "Förvärvsarbetande är personer som är 16 år eller äldre, inklusive egenföretagare, och räknas efter var de bor, inte var de arbetar. Näringsgren är den som arbetsstället har. Siffrorna är därför inte jämförbara med antalet anställda i fliken Näringsliv, som räknas efter var arbetsstället ligger.",
                                                                                                 tabsetPanel(id = "vy_syss", type = "pills",
-                                                                                                            tabPanel("Bubbeldiagram", plotOutput("syss_cirkel_diagram", height = "620px")),
+                                                                                                            tabPanel("Bubbeldiagram", plotOutput("syss_cirkel_diagram", height = "620px"),
+                                                                                                                     downloadButton("syss_cirkel_ladda", "Ladda ner bild", class = "rd-ladda-bild")),
                                                                                                             tabPanel("Stapeldiagram", girafeOutput("syss_kon_diagram")),
                                                                                                             tabPanel("Tabell", DTOutput("syss_kon_tabell"))),
                                                                                                 uiOutput("notis_syss_kon")))
@@ -421,7 +426,7 @@ shinyUI(
                                                                                                  "Antal hushåll efter antal personer i hushållet, valt år. Är det för få hushåll av en storlek slås storlekarna ihop (till exempel 6+ personer), så att inget behöver döljas. – betyder att uppgiften inte visas.",
                                                                                                  uiOutput("status_storlek_hushall"))),
                                                                                 column(6, kort("Konsumtion sammanlagt",
-                                                                                               "Summan av beräknade årskostnader för hushåll, mat och hygien i distriktet, valt år. Visas som – om någon av delarna är dold.",
+                                                                                               "Summan av beräknade årskostnader för förbrukningsvaror för hushåll, mat och hygien i distriktet, valt år. Visas som – om någon av delarna är dold.",
                                                                                                uiOutput("kons_summering")))
                                                                               ),
                                                                               kort("Konsumtionskostnader",
@@ -432,7 +437,7 @@ shinyUI(
                                                                                                tabPanel("Personer per åldersgrupp",
                                                                                                         radioButtons("vis_kons", NULL, choices = visaval, inline = TRUE),
                                                                                                         DTOutput("kons_ind_tabell")),
-                                                                                               tabPanel("Hushåll", DTOutput("kons_hus_tabell"))),
+                                                                                               tabPanel("Förbrukningsvaror för hushåll", DTOutput("kons_hus_tabell"))),
                                                                                    uiOutput("notis_kons"))
                                                                      )   # slut Konsumtion
                            ))   # slut underflikar (tabsetPanel) och div
