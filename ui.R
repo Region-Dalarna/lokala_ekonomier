@@ -372,7 +372,7 @@ shinyUI(
                                                                               vykort("Handel och restaurang", "vy_handel", efter = uiOutput("notis_handel"),
                                                                                      diagram = girafeOutput("handel_diagram"),
                                                                                      tabell = DTOutput("handel_tabell"),
-                                                                                     "Detaljhandel (totalt och uppdelad) samt hotell och restaurang. Omsättningen är företagets, fördelad på arbetsställena efter antal anställda. Detaljhandelns delar summerar till detaljhandel totalt.",
+                                                                                     "Detaljhandel (totalt och uppdelad) samt hotell och restaurang. Omsättningen är företagets, fördelad på arbetsställena efter antal anställda.",
                                                                                      uiOutput("status_handel"),
                                                                                      radioButtons("handel_matt", NULL, choices = c("Antal arbetsställen" = "antal_arbetsstallen",
                                                                                                                                    "Anställda" = "anstallda",

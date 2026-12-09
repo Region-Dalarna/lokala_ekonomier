@@ -979,10 +979,14 @@ shinyServer(function(input, output, session) {
     df <- inkomsturval()
     validate(need(nrow(df) > 0 && any(is.finite(df[[input$ink_matt]])),
                   "Inkomstuppgift saknas för valt urval. Prova Uppdelat på kön."))
-    # Fasta axlar: alla åldersgrupper visas alltid på x-axeln, och y-axeln går till störst
+    # Fasta axlar: x-axeln visar de åldersgrupper som har ett värde för något kön eller år i valt distrikt
+    # (grupper utan stapel, till exempel de under 18 år, tas bort), och y-axeln går till störst
     # värde bland alla kön och år i valt distrikt, så Totalt och uppdelning på kön går att jämföra.
-    df$aldersgrupp <- factor(df$aldersgrupp, levels = aldersgruppsordning)
-    ink <- appdata$inkomst[appdata$inkomst$omrade == valt_omrade(), input$ink_matt]
+    ink_distrikt <- appdata$inkomst[appdata$inkomst$omrade == valt_omrade(), , drop = FALSE]
+    ink <- ink_distrikt[[input$ink_matt]]
+    grupper_med_varde <- aldersgruppsordning[aldersgruppsordning %in% ink_distrikt$aldersgrupp[is.finite(ink)]]
+    df <- df[df$aldersgrupp %in% grupper_med_varde, , drop = FALSE]
+    df$aldersgrupp <- factor(df$aldersgrupp, levels = grupper_med_varde)
     ymax <- suppressWarnings(max(ink, na.rm = TRUE))
     titel <- paste(names(inkomstmatt)[match(input$ink_matt, inkomstmatt)], "per åldersgrupp –",
                    if (delat(input$vis_ink)) "uppdelat på kön" else "Totalt", valt_ar())
@@ -1733,8 +1737,9 @@ shinyServer(function(input, output, session) {
     # Liggande staplar: långa etiketter bryts över flera rader, och ett litet extra mellanrum läggs efter texten.
     # Utan det räknar diagrammet ut textens bredd med ett smalare typsnitt än Poppins i webbläsaren, och
     # etiketterna går in under staplarna.
-    bryt <- function(x) vapply(strwrap(x, width = 34, simplify = FALSE), function(r) paste0(paste(r, collapse = "\n"), "\u00a0\u00a0\u00a0"), "")
-    if (vandra) p + scale_x_discrete(labels = bryt) + coord_flip() + theme(axis.text.y = element_text(lineheight = 0.9, size = rel(0.8)))
+    # Varje rad får eget mellanrum (inte bara den sista), och texten får ett fast avstånd till staplarna.
+    bryt <- function(x) vapply(strwrap(x, width = 34, simplify = FALSE), function(r) paste(paste0(r, "\u00a0\u00a0\u00a0\u00a0"), collapse = "\n"), "")
+    if (vandra) p + scale_x_discrete(labels = bryt) + coord_flip() + theme(axis.text.y = element_text(lineheight = 0.9, size = rel(0.8), margin = margin(r = 14)))
     else p + theme(axis.text.x = element_text(angle = 30, hjust = 1))
   }
 
