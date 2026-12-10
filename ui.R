@@ -1,3 +1,6 @@
+APP_TITEL <- "Lokala ekonomier"
+APP_BESKRIVNING <- "Statistik över Dalarnas distrikt: befolkning, inkomst, arbetsmarknad, pendling, näringsliv och hushållskostnader."
+
 # Kort med rubrik (.rd-card i stilmallen). Första ospecifika textargumentet efter titeln blir
 # undertext om det är en ren sträng; övriga argument läggs in som innehåll.
 kort <- function(titel, ...) {
