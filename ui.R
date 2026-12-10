@@ -562,6 +562,7 @@ shinyUI(
                                 tags$ul(
                                   tags$li("Disponibel inkomst per åldersgrupp utgår från individens egen disponibla inkomst, som är en delkomponent i hushållets inkomst. Sammanräknad förvärvsinkomst avser inkomst av arbete."),
                                   tags$li("Näringsgrenar och sektorer överlappar varandra och summeras aldrig över rader."),
+                                  tags$li("Det finns ett bortfall bland arbetsställena: de som saknar koordinater kan inte placeras i ett distrikt. Uppgifter som bygger på arbetsställets läge omfattar därför inte alla arbetsställen."),
                                   tags$li("Konsumtionskostnaderna är beräknade kostnader för förbrukningsvaror, inte uppmätt konsumtion. För 0 år avser kostnaden per år bara ett halvår."),
                                   tags$li("Bilinnehavet gäller personbilar i trafik per distrikt och drivmedel.")))
                   )

@@ -1221,7 +1221,8 @@ shinyServer(function(input, output, session) {
 
   # ---- Pendling (Arbetsmarknad) ---------------------------------------------
   pend_etiketter <- c(borarbetar = "Bor och arbetar i området", inpendling = "Inpendling",
-                      utpendling = "Utpendling", dagbef = "Dagbefolkning", nattbef = "Nattbefolkning")
+                      utpendling = "Utpendling", dagbef = "Dagbefolkning", nattbef = "Nattbefolkning",
+                      uppgift_arb_saknas = "Koordinater för arbetsplats saknas")   # bortfall: bor i distriktet men arbetsställets läge saknas
   # Pendlingen för valt distrikt, alla år: Totalt, eller uppdelat på kvinnor och män.
   # Saknas totalrader beräknas Totalt som summan av kvinnor och män.
   pend_urval <- function(val) {
@@ -1877,10 +1878,21 @@ shinyServer(function(input, output, session) {
     }
     if (is.null(grupp)) bygg(d) else do.call(rbind, lapply(split(d, factor(d[[grupp]], levels = unique(d[[grupp]]))), bygg))
   }
-  kons_tabell <- function(d) {
+  # tom_total = kolumner (originalnamn) där totalraden ska vara tom, till exempel kostnad per person, som inte
+  # ska visas som ett genomsnitt i totalraden. Cellen blir tom och inte "–", eftersom "–" betyder dolt värde.
+  kons_tabell <- function(d, tom_total = character()) {
     d <- d[setdiff(names(d), c("ar", "omrade"))]
     names(d) <- ifelse(names(d) %in% names(kons_namn), unname(kons_namn[names(d)]), gsub("_", " ", names(d)))
-    dt <- visa_tabell_dold(d, heltal = names(d)[vapply(d, is.numeric, logical(1))], dom = "t", ordering = FALSE, pageLength = 50)
+    tomma <- which(names(d) %in% unname(kons_namn[tom_total])) - 1L
+    tom_def <- lapply(tomma, function(i) list(targets = i, className = "dt-right", render = DT::JS(
+      "function(d, type, row) {",
+      "  if (type !== 'display') return d;",
+      "  if (row[0] === 'Totalt') return '';",
+      "  if (d === null || d === undefined) return '\u2013';",
+      "  return $.fn.dataTable.render.number(' ', ',', 0).display(d);",
+      "}")))
+    dt <- visa_tabell_dold(d, heltal = names(d)[vapply(d, is.numeric, logical(1))], dom = "t", ordering = FALSE, pageLength = 50,
+                           columnDefs = tom_def)
     dt <- DT::formatStyle(dt, names(d)[1], target = "row", fontWeight = DT::styleEqual("Totalt", "bold"))
     if ("Kön" %in% names(d)) dt <- kon_bakgrund(dt, radkol = "Kön")
     dt
@@ -1891,8 +1903,10 @@ shinyServer(function(input, output, session) {
     d <- d[order(suppressWarnings(as.numeric(sub("^(\\d+).*$", "\\1", d$hushallsstorlek))), d$hushallsstorlek), ]   # sammanslagna grupper ("5+", "3-4") sorteras på första talet
     kol <- intersect(c("hushallsstorlek", "storlek_hushall", "kostnad_per_ar", "kostnad_per_ar_tot"), names(d))
     d <- d[kol]
+    # Totalraden visar bara summor (antal hushåll och total kostnad per år), inget genomsnitt per hushåll
     kons_tabell(kons_med_total(d, "hushallsstorlek", "storlek_hushall", "kostnad_per_ar_tot",
-                               snitt = c(kostnad_per_ar = "kostnad_per_ar_tot")))
+                               snitt = character(0)),
+                tom_total = intersect("kostnad_per_ar", names(d)))
   })
   output$kons_ind_tabell <- renderDT({
     if (is.null(appdata$konsumtion_ind)) return(visa_tabell(tom_tabell()))
@@ -1906,9 +1920,10 @@ shinyServer(function(input, output, session) {
     arskol <- intersect(c("antal_ind", "mat_per_ar", "hygien_per_ar", "mat_per_ar_tot", "hygien_per_ar_tot"), names(d))
     d <- d[c("aldersgrupp", if (delad) "kon", arskol)]
     summa <- intersect(c("mat_per_ar_tot", "hygien_per_ar_tot"), names(d))
-    snitt <- c(mat_per_ar = "mat_per_ar_tot", hygien_per_ar = "hygien_per_ar_tot")
-    kons_tabell(kons_med_total(d, "aldersgrupp", "antal_ind", summa, snitt = snitt[names(snitt) %in% names(d)],
-                               grupp = if (delad) "kon"))
+    # Totalraden visar bara summor (antal personer, total mat och total hygien per år), inget genomsnitt per person
+    kons_tabell(kons_med_total(d, "aldersgrupp", "antal_ind", summa, snitt = character(0),
+                               grupp = if (delad) "kon"),
+                tom_total = intersect(c("mat_per_ar", "hygien_per_ar"), names(d)))
   })
 
   # Summering av årskostnaden för förbrukningsvaror för hushåll, mat och hygien (valt distrikt och år).
