@@ -1026,6 +1026,8 @@ skapa_exempeltabeller <- function(omraden) {
 }
 
 APP_TITEL <- "Lokala ekonomier"
+APP_BESKRIVNING <- "Statistik över Dalarnas distrikt: befolkning, inkomst, arbetsmarknad, pendling, näringsliv och hushållskostnader."
+
 geodata_referens <- list(
   databas = "geodata", schema = "karta",
   distrikt = "distrikt", kommun = "kommun_scb"
