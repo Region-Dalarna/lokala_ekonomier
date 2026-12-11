@@ -1,13 +1,3 @@
-# Julspecial: filen jul.R laddas om den finns (julspecial.R fungerar också), annars görs julspecial() till en tom
-# funktion så att appen startar ändå. Ta bort de här raderna (och raden julspecial(...) i ui.R) när julen är över.
-jul_fil <- Filter(file.exists, c("jul.R", "julspecial.R"))[1]
-if (!is.na(jul_fil)) {
-  source(jul_fil, encoding = "UTF-8")
-} else {
-  message("jul.R hittades inte i ", getwd(), ": julspecialen visas inte.")
-  julspecial <- function(...) NULL
-}
-
 # Fliken Skapa område (rita eget område och hämta som GeoPackage). Kräver leaflet.extras.
 source("skapa_omrade.R", encoding = "UTF-8")
 
