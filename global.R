@@ -1,3 +1,16 @@
+# Julspecial: filen jul.R laddas om den finns (julspecial.R fungerar också), annars görs julspecial() till en tom
+# funktion så att appen startar ändå. Ta bort de här raderna (och raden julspecial(...) i ui.R) när julen är över.
+jul_fil <- Filter(file.exists, c("jul.R", "julspecial.R"))[1]
+if (!is.na(jul_fil)) {
+  source(jul_fil, encoding = "UTF-8")
+} else {
+  message("jul.R hittades inte i ", getwd(), ": julspecialen visas inte.")
+  julspecial <- function(...) NULL
+}
+
+# Fliken Skapa område (rita eget område och hämta som GeoPackage). Kräver leaflet.extras.
+source("skapa_omrade.R", encoding = "UTF-8")
+
 ## Globala inställningar för Shinyappen: lokala_ekonomier
 
 # Ladda nödvändiga paket
@@ -12,9 +25,6 @@ library(tidyr)
 library(readr)
 library(ggplot2)
 library(rdshinyappar)
-
-# ---- Telemetri (användningsstatistik, se Adminportalen) --------------------
-telemetry <- skapa_telemetry("lokala_ekonomier")
 
 options(shiny.sanitize.errors = TRUE)
 # Aldrig exponentform (1e+05) på axlar eller i tabeller
@@ -70,7 +80,7 @@ rd_palett <- function(flik = NULL) {
 #============================================================================
 # DEL 1: Tabeller (kontrakt, validering, inläsning, exempeldata)
 #============================================================================
-## Fem tabeller ur schemat `ale`: inkomst, hushall_inkomst, ekonomisk_standard,
+## Fem tabeller: inkomst, hushall_inkomst, ekonomisk_standard,
 ## sysselsattning_alder och sysselsattning_kon.
 ## Här finns kontrakt, validering, inläsning, exempeldata och hjälpfunktioner.
 ## Tabellerna förutsätts redan vara röjandegranskade. Appen granskar inget själv.
@@ -85,14 +95,6 @@ tabellkontrakt <- list(
     text = c("kon", "aldersgrupp"),
     matt = c("antal_ind", "median_ink", "medel_ink"),
     antal = "antal_ind"
-  ),
-  # Flyttnetto per åldersgrupp och kön (kan vara negativt). Tabellen kan vara lång (en kolumn
-  # kon med man/kvinnor/totalt) eller bred (kolumnerna man, kvinnor, totalt). Saknas både kon
-  # och könskolumner tolkas raderna som Totalt. Saknas flyttnetto räknas det ut som
-  # inflyttad minus utflyttad.
-  flytt_alder = list(
-    nyckel = c("ar", "omrade", "kon", "aldersgrupp"), text = c("kon", "aldersgrupp"),
-    matt = "flyttnetto", antal = character()
   ),
   hushall_inkomst = list(
     nyckel = c("ar", "omrade"), text = character(),
@@ -137,7 +139,7 @@ tabellkontrakt <- list(
   )
 )
 
-# Nya tabeller ur pipelinen med röjandegranskning. De ligger i ett eget kontrakt så att de flikar och
+# Nya, röjandegranskade tabeller. De ligger i ett eget kontrakt så att de flikar och
 # nedladdningar som går igenom `tabellkontrakt` inte påverkas; tabellerna läses in och finns i appdata,
 # men visas först när en flik byggs för dem. Mått = NULL betyder alla kolumner utom nyckel och flaggor.
 tabellkontrakt_ny <- list(
@@ -186,6 +188,8 @@ alla_kontrakt <- c(tabellkontrakt, tabellkontrakt_ny)
 # De läses in men ligger utanför måtten och finns i appdata$flaggor (en data.frame per tabell
 # med nyckelkolumnerna, så att de kan kopplas på med merge). Tabellerna i appdata är oförändrade.
 # Etikett och färg för bortfallet (dolda värden sammanlagt) i diagram över rader
+# Notis om avrundningen (röjandemetoden): visas på alla flikar, se även fliken Om.
+avrund_not <- "Små antal är avrundade av hänsyn till röjandeskyddet. Se fliken Om för hur det påverkar siffrorna."
 dolt_etikett <- "Dolda värden"
 dolt_farg <- "#d9d9d9"
 # Totalvyn: rader där bara ena könet är dolt. Radens summa kan inte visas, men det synliga könet
@@ -226,7 +230,7 @@ summa_strikt <- function(x) if (anyNA(x)) NA_real_ else sum(x)
 radetiketter <- c(
   totalt = "Totalt", okand = "Okänd", uppgift_saknas = "Uppgift saknas",
   stat = "Stat", region = "Region", kommun = "Kommun",
-  privat_naringsliv = "Privat näringsliv", offentliga_bolag = "Offentliga bolag"
+  privat_naringsliv = "Privat sektor", offentliga_bolag = "Offentliga bolag"
 )
 # Civilstånd: ordning och etiketter för kolumnerna i flytt_civilstand
 civil_etiketter <- c(ogift = "Ogift", gift = "Gift", registrerad_partner = "Registrerad partner",
@@ -240,16 +244,81 @@ etikettera_rad <- function(x) {
 }
 
 # pageLength 25 är standard (DT:s eget förval är 10); anges pageLength i anropet gäller det.
-dt_alt <- function(...) {
+# Text som flaggar att uppgifterna är röjandegranskade. Visas i diagrammens bildtext (följer med när bilden
+# laddas ner) och överst i Excel-filen, inte under tabellerna. Tabeller och bilder utan röjandegranskning (bilar) får den inte.
+rojd_text <- "Uppgifterna är röjandegranskade: små värden är avrundade eller dolda."
+rojd_bildtext <- "Uppgifterna är röjandegranskade; små värden är avrundade eller dolda"
+rojd_rubrik <- function() NULL   # ingen text under tabellerna: sidfotens text gäller, och Excel-filen har flaggan överst
+
+# Knappar för att ladda ner tabellen som CSV (semikolon, öppnas rätt i svenskt Excel) eller Excel.
+# Talen exporteras som tal utan tusentalsavgränsare; dolda värden blir tomma celler.
+# rubriker = fullständiga kolumnrubriker (för tabeller med dubbla rubrikrader, där bara den undre annars följer med)
+dt_knappar <- function(rojd = TRUE, rubriker = NULL) {
+  utval <- list(orthogonal = "export")
+  if (!is.null(rubriker))
+    utval$format <- list(header = DT::JS(sprintf(
+      "function(data, idx) { var r = %s; return r[idx] || data; }",
+      jsonlite::toJSON(unname(as.character(rubriker)), auto_unbox = FALSE))))
+  fil <- if (rojd) "lokala_ekonomier_rojdgranskad" else "lokala_ekonomier"
+  # En enda diskret knapp "Ladda ner" som fäller ut valet av format
+  list(list(
+    extend = "collection", text = "Ladda ner", className = "rd-ladda-ner",
+    buttons = list(
+      list(extend = "csv", text = "CSV", filename = fil, title = "", bom = TRUE,
+           fieldSeparator = ";", exportOptions = utval),
+      # messageBottom tomt: annars lägger Excel-exporten tabellens bildtext (röjandetexten under tabellen) längst ned
+      c(list(extend = "excel", text = "Excel", filename = fil, title = "", messageBottom = "", exportOptions = utval),
+        if (rojd) list(messageTop = rojd_text)))))
+}
+
+# Lägger valt distrikt i nedladdningsfilernas namn och överst i Excel-filen (CSV kan inte ha någon rubrikrad).
+# Överst i Excel-filen står i ordning: distrikt, år och röjandetexten. Året läggs bara till om tabellen
+# inte redan har en årskolumn eller årtal som kolumnrubriker (då visas året i själva tabellen).
+# namn = NULL för tabeller som jämför distrikt (då läggs inget distrikt till).
+fil_slug <- function(x) gsub("^_+|_+$", "", gsub("[^[:alnum:]]+", "_", x))
+dt_med_omrade <- function(dt, namn = NULL, ar = NULL) {
+  kn <- dt$x$options$buttons
+  if (is.null(kn)) return(dt)
+  namn <- if (length(namn) && !is.na(namn[1])) as.character(namn[1]) else NULL
+  ar <- if (length(ar) && is.finite(suppressWarnings(as.numeric(ar[1])))) as.character(ar[1]) else NULL
+  if (!is.null(ar)) {
+    kolumner <- names(dt$x$data)
+    # Utan kända kolumnnamn kan vi inte veta om året redan finns, så då utelämnas det hellre än att det riskerar bli fel
+    if (is.null(kolumner) || any(grepl("^(år|ar)$|^(19|20)[0-9]{2}$", kolumner, ignore.case = TRUE))) ar <- NULL
+  }
+  if (is.null(namn) && is.null(ar)) return(dt)
+  inledning <- paste(c(if (!is.null(namn)) paste0("Distrikt: ", namn), if (!is.null(ar)) paste0("År: ", ar)),
+                     collapse = ". ")
+  dt$x$options$buttons <- lapply(kn, function(k) {
+    if (!is.null(k$buttons)) k$buttons <- lapply(k$buttons, function(b) {
+      if (!is.null(namn)) b$filename <- paste0(b$filename, "_", fil_slug(namn))
+      if (identical(b$extend, "excel"))
+        b$messageTop <- paste0(inledning, if (!is.null(b$messageTop)) paste0(". ", b$messageTop))
+      b
+    })
+    k
+  })
+  dt
+}
+
+dt_alt <- function(..., knappar = FALSE, rojd = FALSE, rubriker = NULL) {
   utg <- list(language = list(search = "Sök:", emptyTable = "Inga uppgifter", zeroRecords = "Inga träffar"),
               pageLength = 25)
-  modifyList(utg, list(...))
+  res <- modifyList(utg, list(...))
+  if (knappar) {
+    res$dom <- paste0("B", if (is.null(res$dom)) "lfrtip" else res$dom)
+    res$buttons <- dt_knappar(rojd, rubriker)
+  }
+  res
 }
 
 # Tabell med mellanslag som tusentalsavgränsare och kommatecken som decimaltecken.
-visa_tabell <- function(df, heltal = character(), procent = character(), ...) {
+visa_tabell <- function(df, heltal = character(), procent = character(), rojd = TRUE, knappar = TRUE, ...) {
+  knappar <- knappar && nrow(df) > 1   # tabeller med en enda rad (t.ex. en total) behöver ingen nedladdning
   dt <- DT::datatable(df, rownames = FALSE, colnames = gsub("_", " ", names(df)),
-                      escape = TRUE, options = dt_alt(...))
+                      escape = TRUE, extensions = if (knappar) "Buttons" else list(),
+                      caption = if (rojd) rojd_rubrik() else NULL,
+                      options = dt_alt(knappar = knappar, rojd = rojd, ...))
   h <- intersect(heltal, names(df))
   p <- intersect(procent, names(df))
   if (length(h)) dt <- DT::formatRound(dt, h, digits = 0, mark = " ")
@@ -259,7 +328,8 @@ visa_tabell <- function(df, heltal = character(), procent = character(), ...) {
 
 # Som visa_tabell, men saknade (dolda) värden visas som "–" i stället för tomt, och talen sorteras som tal.
 # Orsaken till att ett värde är dolt visas inte (röjandeskydd). Talkolumnerna anges i `heltal`.
-visa_tabell_dold <- function(df, heltal = character(), decimaler = 0, ...) {
+visa_tabell_dold <- function(df, heltal = character(), decimaler = 0, rojd = TRUE, knappar = TRUE, ...) {
+  knappar <- knappar && nrow(df) > 1   # tabeller med en enda rad (t.ex. en total) behöver ingen nedladdning
   h <- intersect(heltal, names(df))
   mall <- DT::JS("function(d, type, row) {",
                  "  if (d === null || d === undefined) return type === 'display' ? '\u2013' : null;",
@@ -270,7 +340,9 @@ visa_tabell_dold <- function(df, heltal = character(), decimaler = 0, ...) {
   defs <- lapply(match(h, names(df)) - 1L, function(i) list(targets = i, className = "dt-right", render = mall))
   extra$columnDefs <- c(extra$columnDefs, defs)
   DT::datatable(df, rownames = FALSE, colnames = gsub("_", " ", names(df)),
-                escape = TRUE, options = do.call(dt_alt, extra))
+                escape = TRUE, extensions = if (knappar) "Buttons" else list(),
+                caption = if (rojd) rojd_rubrik() else NULL,
+                options = do.call(dt_alt, c(extra, list(knappar = knappar, rojd = rojd))))
 }
 
 # Svag bakgrund i kvinnors och mäns färger för könsuppdelade tabeller (som grupperad_tabell med gruppfarger).
@@ -413,21 +485,6 @@ till_tal <- function(x, kolumn, namn) {
   y
 }
 
-# Flytt per åldersgrupp: gör om bred form (man, kvinnor, totalt) till lång form med kolumnen kon,
-# och räkna ut flyttnetto om det saknas. Utan könsuppgift tolkas raderna som Totalt.
-forbered_flytt_alder <- function(df) {
-  bredkol <- intersect(c("man", "kvinnor", "totalt"), names(df))
-  if (!"kon" %in% names(df) && length(bredkol) > 0 && !"flyttnetto" %in% names(df)) {
-    df <- tidyr::pivot_longer(df, dplyr::all_of(bredkol), names_to = "kon", values_to = "flyttnetto")
-    df <- as.data.frame(df)
-  }
-  if (!"kon" %in% names(df)) df$kon <- "Totalt"
-  if (!"flyttnetto" %in% names(df) && all(c("inflyttad", "utflyttad") %in% names(df))) {
-    df$flyttnetto <- as.numeric(df$inflyttad) - as.numeric(df$utflyttad)
-  }
-  df
-}
-
 # Gör om en tabell från databasen (gemena kolumnnamn) till appens kontrakt.
 # Flytt över flera år: en rad per år och område. Befolkningen anges som kolumnerna man och
 # kvinnor (befolkning = man + kvinnor räknas ut om kolumnen saknas). Inflyttade och utflyttade
@@ -518,7 +575,6 @@ normalisera_tabell <- function(df, namn) {
   df <- as.data.frame(df, stringsAsFactors = FALSE)
   names(df) <- tolower(names(df))
   flaggnamn <- names(df)[flaggkolumn(names(df))]   # flaggor följer med raderna tills de skiljs av sist
-  if (namn == "flytt_alder") df <- forbered_flytt_alder(df)
   if (namn == "flytt_serie_ar") df <- forbered_flytt_serie(df)
   if (namn == "riktning_storst_pendling") df <- forbered_riktning(df)
   saknas <- setdiff(k$nyckel, names(df))
@@ -562,8 +618,6 @@ normalisera_tabell <- function(df, namn) {
   }
   matt <- if (is.null(k$matt)) setdiff(names(df), c(k$nyckel, flaggnamn)) else k$matt
   # Flytt över flera år: befolkning krävs, övriga flyttmått behålls om de finns
-  # Flytt per åldersgrupp: flyttnetto krävs, inflyttade och utflyttade behålls om de finns
-  if (namn == "flytt_alder") matt <- union("flyttnetto", intersect(c("inflyttad", "utflyttad"), names(df)))
   if (namn == "flytt_serie_ar") {
     matt <- union("befolkning", intersect(flytt_serie_matt, names(df)))
   }
@@ -599,7 +653,7 @@ normalisera_tabell <- function(df, namn) {
   df
 }
 
-# `las` är en funktion(tabellnamn) som returnerar en data.frame ur schemat.
+# `las` är en funktion(tabellnamn) som returnerar en data.frame.
 # En tabell som inte går att läsa blir NULL och orsaken sparas; övriga läses ändå.
 hamta_fem_tabeller <- function(las, inst) {
   tabeller <- list()
@@ -640,8 +694,9 @@ hamta_fem_tabeller <- function(las, inst) {
 # gruppfarger: valfri namngiven vektor (gruppnamn -> hexfärg). Gruppens kolumner får då en svag
 # bakgrund av färgen (rubrik och celler), t.ex. kvinnors och mäns färger i könsuppdelade tabeller.
 grupperad_tabell <- function(rader, grupper, decimaler = 0, markera = character(),
-                             fet_rad = NULL, gruppfarger = NULL, ...) {
+                             fet_rad = NULL, gruppfarger = NULL, rojd = TRUE, knappar = TRUE, ...) {
   svag <- function(hex, a) { m <- grDevices::col2rgb(hex)[, 1]; sprintf("rgba(%d,%d,%d,%.2f)", m[1], m[2], m[3], a) }
+  knappar <- knappar && NROW(rader) > 1   # tabeller med en enda rad behöver ingen nedladdning
   delnamn <- names(grupper[[1]])
   vardekol <- unlist(lapply(names(grupper), function(g) paste(g, delnamn, sep = "||")))
   vard <- do.call(cbind, lapply(names(grupper), function(g) {
@@ -666,8 +721,12 @@ grupperad_tabell <- function(rader, grupper, decimaler = 0, markera = character(
          style = if (!is.null(gruppfarger) && gn %in% names(gruppfarger))
            paste0("background-color:", svag(gruppfarger[[gn]], 0.30)))
     }))
-  container <- htmltools::tags$table(class = "display", htmltools::tags$thead(rubrik1, rubrik2))
-  tillval <- dt_alt(...)
+  container <- htmltools::tags$table(class = "display", if (rojd) rojd_rubrik(), htmltools::tags$thead(rubrik1, rubrik2))
+  # Fullständiga rubriker till nedladdningen (grupp + delkolumn, t.ex. "Kvinnor 2023"), annars följer bara den undre raden med
+  hela_rubriker <- c(gsub("_", " ", names(as.data.frame(rader))),
+                     vapply(seq_along(vardekol), function(i)
+                       paste(sub("\\|\\|.*$", "", vardekol[i]), delnamn[(i - 1) %% length(delnamn) + 1]), character(1)))
+  tillval <- dt_alt(knappar = knappar, rojd = rojd, rubriker = hela_rubriker, ...)
   # Talen formateras i webbläsaren: tusentalsavgränsare, decimalkomma och – för dolda (saknade) värden.
   mall <- DT::JS("function(d, type, row) {",
                  "  if (d === null || d === undefined) return type === 'display' ? '\u2013' : null;",
@@ -676,7 +735,8 @@ grupperad_tabell <- function(rader, grupper, decimaler = 0, markera = character(
                  "}")
   tillval$columnDefs <- list(list(className = "grupp-start", targets = as.list(starter)),
                              list(targets = as.list(n_rad - 1L + seq_along(vardekol)), className = "dt-right", render = mall))
-  dt <- DT::datatable(df, container = container, rownames = FALSE, escape = TRUE, options = tillval)
+  dt <- DT::datatable(df, container = container, rownames = FALSE, escape = TRUE,
+                      extensions = if (knappar) "Buttons" else list(), options = tillval)
   if (!is.null(gruppfarger)) {
     for (gn in intersect(names(grupper), names(gruppfarger))) {
       dt <- DT::formatStyle(dt, vardekol[sub("\\|\\|.*$", "", vardekol) == gn],
@@ -890,41 +950,6 @@ skapa_exempeltabeller <- function(omraden) {
   syss_kon$man <- as.integer(round(tot * 0.52))
   syss_kon$kvinnor <- as.integer(tot - syss_kon$man)
 
-  # Flytt per åldersgrupp. Summan över åldersgrupper blir samma som totalen för distriktet.
-  flytt_ag <- c("0-16", "17-24", "25-34", "35-44", "45-54", "55-64", "65+")
-  tot_in <- 40 + rutnat$i * 8 + rutnat$t * 3
-  tot_ut <- 60 + rutnat$i * 3 + rutnat$t * 2
-  vikt_in <- c(.08, .24, .26, .20, .10, .07, .05)
-  vikt_ut <- c(.07, .30, .22, .16, .10, .08, .07)
-  fordela <- function(tot, vikt) {
-    m <- round(outer(tot, vikt))
-    m[, ncol(m)] <- tot - rowSums(m[, -ncol(m), drop = FALSE])
-    m
-  }
-  m_in <- fordela(tot_in, vikt_in); m_ut <- fordela(tot_ut, vikt_ut)
-  flytt_alder <- data.frame(
-    ar = rep(rutnat$ar, times = length(flytt_ag)),
-    omrade = rep(rutnat$omrade, times = length(flytt_ag)),
-    aldersgrupp = rep(flytt_ag, each = nrow(rutnat)),
-    inflyttad = as.vector(m_in), utflyttad = as.vector(m_ut), stringsAsFactors = FALSE)
-  flytt_alder$flyttnetto <- flytt_alder$inflyttad - flytt_alder$utflyttad
-  # Könsuppdelning: männen står för ungefär hälften, kvinnorna för resten, Totalt är summan.
-  man <- flytt_alder
-  man$inflyttad <- round(man$inflyttad * 0.47); man$utflyttad <- round(man$utflyttad * 0.52)
-  kvinnor <- flytt_alder
-  kvinnor$inflyttad <- flytt_alder$inflyttad - man$inflyttad
-  kvinnor$utflyttad <- flytt_alder$utflyttad - man$utflyttad
-  man$flyttnetto <- man$inflyttad - man$utflyttad
-  kvinnor$flyttnetto <- kvinnor$inflyttad - kvinnor$utflyttad
-  flytt_alder <- rbind(cbind(flytt_alder, kon = "Totalt"), cbind(man, kon = "Män"),
-                       cbind(kvinnor, kon = "Kvinnor"))
-  flytt_alder <- flytt_alder[c("ar", "omrade", "kon", "aldersgrupp",
-                               "inflyttad", "utflyttad", "flyttnetto")]
-  flytt_alder <- flytt_alder[order(flytt_alder$ar, flytt_alder$omrade,
-                                   match(flytt_alder$kon, c("Totalt", "Män", "Kvinnor")),
-                                   match(flytt_alder$aldersgrupp, flytt_ag)), ]
-  rownames(flytt_alder) <- NULL
-
   # Längre serie för befolkning och flytt (2012-2024)
   serie <- expand.grid(ar = 2012:2024, omrade = omraden$omrade, stringsAsFactors = FALSE)
   si <- match(serie$omrade, omraden$omrade); st <- serie$ar - 2020
@@ -993,14 +1018,13 @@ skapa_exempeltabeller <- function(omraden) {
   bilar_kommun <- bilar_kommun[order(bilar_kommun$ar, bilar_kommun$kommun), ]
   rownames(bilar_kommun) <- NULL
 
-  list(inkomst = inkomst, flytt_alder = flytt_alder, hushall_inkomst = hushall, ekonomisk_standard = ek,
+  list(inkomst = inkomst, hushall_inkomst = hushall, ekonomisk_standard = ek,
        sysselsattning_alder = syss_alder, sysselsattning_kon = syss_kon, pendling = pendling,
        flytt_serie_ar = serie, riktning_storst_pendling = riktning,
        bilar_distrikt = bilar_distrikt, bilar_kommun = bilar_kommun,
        tabellfel = character())
 }
 
-APP_TITEL <- "Lokala ekonomier"
 geodata_referens <- list(
   databas = "geodata", schema = "karta",
   distrikt = "distrikt", kommun = "kommun_scb"
@@ -1041,7 +1065,7 @@ skapa_exempeldata <- function() {
   c(
     list(
       omraden = omraden, flytt_summering = flytt, utbildning = utbildning,
-      distrikt = NULL, kommun = NULL, exempeldata = TRUE,
+      distrikt = NULL, kommun = NULL, kommun_lm = NULL, exempeldata = TRUE,
       kalla = "Syntetiska exempeldata – inte statistik om Dalarna"
     ),
     skapa_exempeltabeller(omraden)
@@ -1121,27 +1145,25 @@ validera_appdata <- function(data) {
 
 # Datakälla i prioritetsordning:
 #  1. options(lokala_ekonomier.data = <lista>) – färdigt objekt (t.ex. vid test)
-#  2. Postgres (schema ale) via rdpaket, om options(lokala_ekonomier.databas = TRUE)
+#  2. Databasen, om options(lokala_ekonomier.databas = TRUE)
 #  3. Syntetiska exempeldata (fallback, även om databashämtningen misslyckas)
 # Tabellerna i databasen ska redan vara röjandegranskade.
 
 #============================================================================
-# DEL 2: Hämtning ur Postgres (schema ale)
+# DEL 2: Hämtning ur databasen
 #============================================================================
-## Hämtar färdiga, röjandegranskade tabeller ur Postgres (schema `ale`) och
-## mappar dem till appens datakontrakt. Läser endast; skriver aldrig.
-## Anslutning sker med rdshinyappar::shiny_uppkoppling_las() (användare shiny_las,
-## lösenord via rdshinyappar::shiny_get_password()).
+## Hämtar färdiga, röjandegranskade tabeller ur databasen och mappar dem till appens datakontrakt.
+## Läser endast; skriver aldrig. Anslutningsuppgifterna anges i ale_inst nedan.
 
 ale_inst <- list(
-  db_name_sek = "sekretess",                      # databasen där schemat `ale` ligger (tabellerna)
-  db_user_sek = "shiny_las_sekretess",            # KONTROLLERA: läsanvändare för sekretess
-  db_name_geo = "geodata",                        # databasen med kartor (schema karta)
+  db_name_sek = "sekretess",                      # databas för tabellerna
+  db_user_sek = "shiny_las_sekretess",            # användare med enbart läsrättighet
+  db_name_geo = "geodata",                        # databas för kartor
   schema = "ale",
   tabell_flytt = "flytt_sum",
   tabell_utbildning = "utbildning",
-  tabeller = list(                      # tabellnamn i schemat ale
-    inkomst = "inkomst", flytt_alder = "flytt_alder", hushall_inkomst = "hushall_inkomst",
+  tabeller = list(                      # tabellnamn
+    inkomst = "inkomst", hushall_inkomst = "hushall_inkomst",
     ekonomisk_standard = "ekonomisk_standard",
     sysselsattning_alder = "sysselsattning_alder",
     sysselsattning_kon = "sysselsattning_kon",
@@ -1196,11 +1218,43 @@ forbered_kommungeometri <- function(geo) {
   sf::st_make_valid(ut)
 }
 
+# Lantmäteriets kommungränser (tabellen lan_lm i geodatabasen) för kartan under Skapa område.
+# Schema och kolumnnamn slås upp i databasen (information_schema) i stället för att antas, och länet
+# filtreras på kommunkod som börjar med länskoden. Går något fel returneras NULL och Skapa område
+# använder SCB:s kommungeometri (appdata$kommun) i stället.
+hamta_kommun_lm <- function(con_geo, lanskod, tabell = "lan_lm") {
+  if (is.null(con_geo)) return(NULL)
+  tryCatch({
+    t <- DBI::dbGetQuery(con_geo, paste0(
+      "SELECT table_schema, table_name FROM information_schema.tables WHERE table_name ILIKE '", tabell, "'"))
+    if (!nrow(t)) { message("lan_lm: tabellen hittades inte i geodatabasen."); return(NULL) }
+    schema <- if ("karta" %in% t$table_schema) "karta" else t$table_schema[1]
+    namn <- t$table_name[t$table_schema == schema][1]
+    kol <- DBI::dbGetQuery(con_geo, paste0(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = '", schema,
+      "' AND table_name = '", namn, "'"))$column_name
+    message("lan_lm: ", schema, ".", namn, " med kolumnerna ", paste(kol, collapse = ", "))
+    kodkol <- grep("^(kommunkod|kommun_kod|kommunkod_tx|knkod|kn_kod|kommunid|kommun_id|kommunkod_t?x?)$", kol,
+                   ignore.case = TRUE, value = TRUE)[1]
+    lankol <- grep("^(lanskod_tx|lanskod|lankod|lan_kod|lanskod_t?x?)$", kol, ignore.case = TRUE, value = TRUE)[1]
+    where <- if (!is.na(lankol)) paste0("WHERE ", lankol, "::text = '", lanskod, "'")
+    else if (!is.na(kodkol)) paste0("WHERE ", kodkol, "::text LIKE '", lanskod, "%'")
+    else NULL
+    geo <- if (is.null(where)) rdgis::postgis_postgistabell_till_sf(con_geo, schema, namn)
+    else rdgis::postgis_postgistabell_till_sf(con_geo, schema, namn, query = where)
+    if (is.null(geo) || !nrow(geo)) { message("lan_lm: inga rader för länet."); return(NULL) }
+    ut <- forbered_kommungeometri(geo)
+    # Kommunkoden kan sakna kolumn (kommunkod = NA); då filtreras inget mer och namnet får räcka.
+    if (!all(is.na(ut$kommunkod))) ut <- ut[!is.na(ut$kommunkod) & startsWith(ut$kommunkod, lanskod), ]
+    if (!nrow(ut)) NULL else ut
+  }, error = function(e) { message("lan_lm: ", conditionMessage(e)); NULL })
+}
+
 hamta_appdata_db <- function(inst = ale_inst) {
-  # Två uppkopplingar: sekretess för tabellerna i schemat ale, geodata för kartor.
+  # Två uppkopplingar: en för tabellerna och en för kartor.
   con_sek <- rdshinyappar::shiny_uppkoppling_las(db_name = inst$db_name_sek,
                                                  db_user = inst$db_user_sek)
-  if (is.null(con_sek)) stop("Kunde inte ansluta till sekretess-databasen.", call. = FALSE)
+  if (is.null(con_sek)) stop("Kunde inte ansluta till databasen.", call. = FALSE)
   on.exit(DBI::dbDisconnect(con_sek), add = TRUE)
   # Kartuppkopplingen öppnas först när tabellerna är lästa; misslyckas den visas appen utan karta.
   con_geo <- NULL
@@ -1246,7 +1300,7 @@ hamta_appdata_db <- function(inst = ale_inst) {
     antal_eftergymnasial = as.numeric(u[[nivakol("efter")]]),
     antal_okand = as.numeric(u[[nivakol("okand|saknas|uppgift")]])
   )
-  # Andelar (0–1) som pipelinen har räknat och röjandegranskat (andel_forgymnasial m.fl.).
+  # Andelar (0–1) som är färdigräknade och röjandegranskade (andel_forgymnasial m.fl.).
   # Appen räknar inga andelar själv; saknas kolumnerna visas bara antal.
   andelkol <- names(u)[grepl("^andel_", names(u)) & !flaggkolumn(names(u))]
   for (k in andelkol) utb[[k]] <- as.numeric(u[[k]])
@@ -1276,6 +1330,8 @@ hamta_appdata_db <- function(inst = ale_inst) {
     rdgis::postgis_postgistabell_till_sf(con_geo, "karta", "kommun_scb",
                                          query = paste0("WHERE lanskod_tx = '", inst$lanskod, "'")),
     error = function(e) { message("Kommungeometri: ", conditionMessage(e)); NULL })
+
+  kommun_lm <- hamta_kommun_lm(con_geo, inst$lanskod)
 
   # Distriktslistan byggs av de tabeller som definierar distrikten. bilar_distrikt ingår inte:
   # den kan innehålla koder utanför Dalarna (exklaver som ligger under en annan kommun), och
@@ -1377,7 +1433,7 @@ hamta_appdata_db <- function(inst = ale_inst) {
     list(
       omraden = data.frame(omrade = koder, namn = namn, kommunkod = kommunkod, stringsAsFactors = FALSE),
       flytt_summering = flytt, utbildning = utb,
-      distrikt = geo_distrikt, kommun = geo_kommun, kommun_utanfor = kommun_utanfor, exempeldata = FALSE,
+      distrikt = geo_distrikt, kommun = geo_kommun, kommun_lm = kommun_lm, kommun_utanfor = kommun_utanfor, exempeldata = FALSE,
       kalla = "Källa: Dalarnas mikrodatabas (SCB), bearbetning av Samhällsanalys, Region Dalarna",
       tabellfel = tab$fel,
       flaggor = c(tab$flaggor,
@@ -1402,6 +1458,8 @@ if (is.null(appdata_kalla) && isTRUE(getOption("lokala_ekonomier.databas", TRUE)
 }
 if (is.null(appdata_kalla)) appdata_kalla <- skapa_exempeldata()
 appdata <- validera_appdata(appdata_kalla)
+# Källtext med röjandeflagga, för diagram över röjandegranskade uppgifter (bilar använder appdata$kalla utan flagga)
+kalla_rojd_bas <- paste0(appdata$kalla, "\n", rojd_bildtext)
 # Jämförelsemått mellan distrikt. Tabellen anger varifrån måttet hämtas.
 indikatorer <- list(
   "Flytt och befolkning" = c("Befolkning" = "befolkning", "Inflyttade" = "inflyttad",
@@ -1425,7 +1483,7 @@ kartindikatorer <- list(
   "Befolkning och flytt" = c("Flyttnetto per 1 000 invånare" = "k_flyttnetto_per",
                              "Befolkningsförändring från föregående år" = "k_bef_forandring",
                              "Dagbefolkning i procent av nattbefolkning" = "k_dag_natt"),
-  "Utbildning" = c("Andel med eftergymnasial utbildning" = "k_eftergym"),
+  "Utbildning" = c("Andel med eftergymnasial utbildning (25–65 år)" = "k_eftergym"),
   "Bilinnehav" = c("Andel elektrifierade personbilar" = "k_bil_elektrifierade",
                    "Andel laddbara personbilar" = "k_bil_laddbara",
                    "Andel eldrivna personbilar" = "k_bil_el")
@@ -1463,8 +1521,6 @@ alderskolumner <- if (is.null(appdata$sysselsattning_alder)) character() else
   sortera_naturligt(setdiff(names(appdata$sysselsattning_alder),
                             tabellkontrakt$sysselsattning_alder$nyckel))
 summakolumner <- setdiff(alderskolumner, "totalt")
-flytt_alder_ordning <- if (is.null(appdata$flytt_alder)) character() else
-  sortera_naturligt(appdata$flytt_alder$aldersgrupp)
 utbildningsnivaer <- c(
   antal_forgymnasial = "Förgymnasial", antal_gymnasial = "Gymnasial",
   antal_eftergymnasial = "Eftergymnasial", antal_okand = "Uppgift saknas"

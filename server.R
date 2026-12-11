@@ -1,5 +1,6 @@
 shinyServer(function(input, output, session) {
-  telemetri_server(telemetry, navigation_id = 'flikval', forsta_flik = 'Översikt')
+  # Fliken Skapa område (se skapa_omrade.R)
+  skapa_omrade_server(input, output, session)
 
   # Flikens färger. rd_farg är här en aktiv bindning som slår upp paletten för aktiv flik, så att
   # alla diagram och tabellmarkeringar som använder rd_farg$... byter färg när fliken byts.
@@ -28,21 +29,54 @@ shinyServer(function(input, output, session) {
     req(input$ar %in% as.character(arval))
     as.numeric(input$ar)
   })
+  valt_namn <- reactive(appdata$omraden$namn[match(valt_omrade(), appdata$omraden$omrade)][1])
+  # Bildtext med valt distrikt (egen rad) och röjandeflagga. omrade = FALSE för jämförelser mellan distrikt,
+  # rojd = FALSE för uppgifter som inte röjandegranskas (bilar)
+  kalla_omr <- function(omrade = TRUE, rojd = TRUE)
+    paste0(if (omrade) paste0("Distrikt: ", valt_namn(), "\n"), if (rojd) kalla_rojd_bas else appdata$kalla)
+  # Distriktet i bildens filnamn när man laddar ner diagrammet
+  giraf_med_namn <- function()
+    c(giraf_val, list(opts_toolbar(fixed = TRUE, hidden = "selection",
+                                   pngname = paste0("lokala_ekonomier_", fil_slug(valt_namn())))))
+  # Liggande staplar: etiketterna på y-axeln (efter coord_flip) kan gå in under staplarna, eftersom diagrammet
+  # räknar ut textens bredd med ett smalare typsnitt än Poppins i webbläsaren. Lösning: några hårda mellanslag
+  # efter texten och en fast marginal mellan text och stapel.
+  luft_etikett <- function(x) paste0(x, "\u00a0\u00a0\u00a0")
+  tema_liggande <- function() theme(axis.text.y = element_text(margin = margin(r = 14)))
   # Alla diagram ritas som SVG med ggiraph, så att de blir skarpa i alla skärmstorlekar.
   # bredd och hojd (tum) styr textstorleken: ett större mått ger relativt mindre text.
   # Gemensamma inställningar för alla diagram: hover, ingen markering och popup i appens typsnitt
   giraf_val <- list(
     opts_hover(css = "opacity:0.85;"),
     opts_selection(type = "none"),
+    # Verktygsfältet (ladda ner som bild, helskärm) visas hela tiden och inte bara vid hover.
+    # Urvalsknapparna döljs eftersom markering i diagrammen är avstängd.
+    opts_toolbar(fixed = TRUE, hidden = "selection"),
     opts_tooltip(css = paste0("font-family: 'Poppins', var(--rd-font-sans), sans-serif; font-size: 13px; ",
                               "background: #fff; color: #424242; padding: 6px 10px; border-radius: 6px; ",
                               "box-shadow: 0 1px 5px rgba(0,0,0,.25);"))
   )
+  # Tabellerna renderas i webbläsaren (server = FALSE), annars exporterar knapparna för CSV och Excel
+  # bara raderna på den sida som visas. Datamängderna är små, så det kostar inget.
+  # omrade = FALSE för tabeller som jämför distrikt: då läggs inte valt distrikt i filnamnet.
+  # ar = året som ska stå överst i Excel-filen. Utelämnas det gäller valt år för tabeller med valt distrikt,
+  # och ar = FALSE stänger av det. Året läggs bara till om tabellen inte själv visar året (se dt_med_omrade).
+  renderDT <- function(expr, ..., server = FALSE, omrade = TRUE, ar = NULL) {
+    f <- shiny::exprToFunction(expr, parent.frame(), FALSE)
+    ar_expr <- substitute(ar)
+    DT::renderDT({
+      dt <- f()
+      ar_text <- if (is.null(ar_expr)) { if (omrade) valt_ar() else NULL }
+      else if (identical(ar_expr, FALSE)) NULL else ar
+      dt <- dt_med_omrade(dt, if (omrade) valt_namn(), ar_text)
+      dt
+    }, ..., server = server)
+  }
   renderSvg <- function(expr, bredd = 10, hojd = 4) {
     f <- shiny::exprToFunction(expr, parent.frame(), FALSE)
     renderGirafe({
       girafe_alt(ggobj = f(), width_svg = bredd, height_svg = hojd,
-                 options = giraf_val)
+                 options = giraf_med_namn())
     })
   }
 
@@ -93,166 +127,24 @@ shinyServer(function(input, output, session) {
     o <- valt_omrade()
     appdata$flytt_summering |> filter(omrade == o) |> arrange(ar)
   })
-  # Flyttnetto per åldersgrupp för valt distrikt (alla kön och år)
-  flytt_alder_serie <- reactive({
-    req(!is.null(appdata$flytt_alder))
-    o <- valt_omrade()
-    appdata$flytt_alder |> filter(omrade == o)
-  })
-  # Totalt beräknas som summa av män och kvinnor om totalrader saknas.
-  flytt_alder_med_totalt <- reactive({
-    serie <- flytt_alder_serie()
-    if (any(serie$kon == "Totalt")) return(serie)
-    tot <- serie |>
-      group_by(ar, omrade, aldersgrupp) |>
-      summarise(across(any_of(c("flyttnetto", "inflyttad", "utflyttad")), summa_strikt), .groups = "drop") |>
-      mutate(kon = "Totalt")
-    bind_rows(serie, tot)
-  })
-  # Totalt, eller uppdelat på kvinnor och män
-  flytt_kon_urval <- function(val) {
-    req(val %in% visaval)
-    d <- flytt_alder_med_totalt()
-    d <- if (delat(val)) d[d$kon %in% kon_ordning, ] else d[d$kon == "Totalt", ]
-    d$kon <- factor(d$kon, levels = c("Totalt", kon_ordning))
-    d
-  }
-  flytt_alder_kon <- reactive(flytt_kon_urval(input$vis_flytt))
-  output$flytt_alder_diagram <- renderSvg(bredd = 9, hojd = 6.6, {
-    serie <- flytt_alder_med_totalt()
-    a <- valt_ar()
-    df <- flytt_alder_kon()
-    df <- df[df$ar == a, ]
-    df$kon <- droplevels(df$kon)
-    validate(need(nrow(df) > 0 && any(is.finite(df$flyttnetto)),
-                  "Flyttuppgift per åldersgrupp saknas för valt distrikt och år."))
-    # Fast x-axel: samma gränser för alla kön och år i valt distrikt, så att Män, Kvinnor,
-    # Totalt och olika år går att jämföra.
-    lim <- range(c(0, serie$flyttnetto), na.rm = TRUE)
-    marginal <- max(diff(lim) * 0.22, 1)
-    # Avstånd (i dataenheter) mellan stapelns ände eller nollinjen och texten
-    luft <- max(diff(lim) * 0.035, 0.4)
-    # Yngsta åldersgruppen överst
-    df$aldersgrupp <- factor(df$aldersgrupp, levels = rev(flytt_alder_ordning))
-    df$positiv <- is.na(df$flyttnetto) | df$flyttnetto >= 0
-    delsummor <- tapply(df$flyttnetto, df$kon, summa_na)
-    # Uppdelat på kön får staplarna könets färg; annars visar färgen om flyttnettot är positivt
-    df$farg <- if (delat(input$vis_flytt)) as.character(df$kon) else ifelse(df$positiv, "pos", "neg")
-    df$popup <- paste0(df$aldersgrupp, "<br/>", if (delat(input$vis_flytt)) paste0(df$kon, ": ") else "",
-                       "Flyttnetto ", vt(df$flyttnetto))
-    ggplot(df, aes(x = flyttnetto, y = aldersgrupp)) +
-      geom_col_interactive(aes(fill = farg, tooltip = popup, data_id = paste(kon, aldersgrupp)),
-                           width = 0.82, na.rm = TRUE) +
-      geom_vline(xintercept = 0, colour = "grey30", linewidth = 0.4) +
-      # Åldersgruppen skrivs vid nollinjen, på motsatt sida om stapeln
-      geom_label(aes(x = ifelse(positiv, -luft, luft), label = aldersgrupp, hjust = ifelse(positiv, 1, 0)),
-                 fill = "white", alpha = 0.85, label.size = 0, label.padding = unit(0.1, "lines"),
-                 size = 4.2) +
-      geom_text(aes(x = flyttnetto + ifelse(positiv, luft, -luft), label = flyttnetto,
-                    hjust = ifelse(positiv, 0, 1)),
-                size = 4.4, na.rm = TRUE) +
-      facet_wrap(vars(kon), nrow = 1) +
-      # Negativa staplar: grå mellan profilens grå (#969696) och mörkgrå (#424242), blå är flikens vanliga
-      scale_fill_manual(values = c(pos = rd_farg$primar, neg = "#6e6e6e", kon_farger), guide = "none") +
-      scale_x_continuous(limits = lim + c(-marginal, marginal), labels = siffror) +
-      scale_y_discrete(drop = FALSE) +
-      tema_app() +
-      theme(axis.text.y = element_blank(), panel.grid.major.y = element_blank(),
-            panel.grid.minor = element_blank(), strip.text = element_text(face = "bold", size = 13),
-            axis.text.x = element_text(size = 11), axis.title.x = element_text(size = 12)) +
-      labs(title = paste("Flyttnetto per åldersgrupp", a),
-           subtitle = paste0("Totalt flyttnetto – ",
-                             paste(names(delsummor), siffror(delsummor), sep = ": ", collapse = ", ")),
-           x = "Flyttnetto (inflyttade minus utflyttade)", y = NULL, caption = appdata$kalla)
-  })
-  # Översikten: inflyttade, utflyttade och flyttnetto per åldersgrupp för valt år, totalt eller uppdelat på kön.
-  # Totalraden är en summa av åldersgrupperna och är NA (–) om någon grupp är dold.
-  output$flytt_alder_oversikt_tabell <- renderDT({
-    if (is.null(appdata$flytt_alder)) return(visa_tabell(tom_tabell()))
-    d <- flytt_alder_kon()
-    d <- d[d$ar == valt_ar(), , drop = FALSE]
-    d$kon <- as.character(d$kon)
-    validate(need(nrow(d) > 0, "Flyttuppgift per åldersgrupp saknas för valt distrikt och år."))
-    kol <- c(Inflyttade = "inflyttad", Utflyttade = "utflyttad", Flyttnetto = "flyttnetto")
-    kol <- kol[kol %in% names(d)]
-    ag <- flytt_alder_ordning[flytt_alder_ordning %in% d$aldersgrupp]
-    per_kon <- lapply(setNames(unique(d$kon), unique(d$kon)), function(k) {
-      x <- d[d$kon == k, , drop = FALSE]
-      x <- x[match(ag, x$aldersgrupp), unname(kol), drop = FALSE]
-      tot <- as.data.frame(lapply(x, summa_strikt))
-      out <- rbind(x, tot)
-      setNames(out, names(kol))
-    })
-    ordning <- intersect(c("Totalt", kon_ordning), names(per_kon))
-    grupper <- if (delat(input$vis_flytt)) per_kon[intersect(kon_ordning, ordning)] else per_kon["Totalt"]
-    grupperad_tabell(data.frame(Åldersgrupp = c(ag, "Totalt")), grupper,
-                     fet_rad = c("Åldersgrupp", "Totalt"), gruppfarger = kon_farger, dom = "t", ordering = FALSE, pageLength = 50)
-  })
-  # Valt år: inflyttade, utflyttade och flyttnetto som tre kolumner per kön, en rad per åldersgrupp.
-  output$flytt_alder_valt_ar <- renderDT({
-    if (is.null(appdata$flytt_alder)) return(visa_tabell(tom_tabell()))
-    d <- flytt_kon_urval(input$vis_flytt_tabell)
-    d$kon <- as.character(d$kon)
-    d <- d[d$ar == valt_ar(), , drop = FALSE]
-    matt <- c(Inflyttade = "inflyttad", Utflyttade = "utflyttad", Flyttnetto = "flyttnetto")
-    validate(need(all(matt %in% names(d)),
-                  "Tabellen flytt_alder saknar inflyttad eller utflyttad per åldersgrupp."),
-             need(nrow(d) > 0, "Inga uppgifter för valt år."))
-    ag <- c(flytt_alder_ordning[flytt_alder_ordning %in% d$aldersgrupp],
-            setdiff(unique(d$aldersgrupp), flytt_alder_ordning))
-    konv <- intersect(c("Totalt", kon_ordning), unique(d$kon))
-    grupper <- lapply(setNames(konv, konv), function(k) {
-      x <- d[d$kon == k, , drop = FALSE]
-      x <- x[match(ag, x$aldersgrupp), , drop = FALSE]
-      ut <- as.data.frame(lapply(matt, function(m) x[[m]]), check.names = FALSE)
-      names(ut) <- names(matt)
-      # Totalrad: NA (–) om någon åldersgrupp är dold
-      rbind(ut, as.data.frame(lapply(ut, summa_strikt), check.names = FALSE))
-    })
-    grupperad_tabell(data.frame(Åldersgrupp = c(ag, "Totalt")), grupper,
-                     fet_rad = c("Åldersgrupp", "Totalt"), gruppfarger = kon_farger, dom = "t", ordering = FALSE, pageLength = 50)
-  })
-  output$flytt_alder_tabell <- renderDT({
-    if (is.null(appdata$flytt_alder)) return(visa_tabell(tom_tabell()))
-    d <- flytt_kon_urval(input$vis_flytt_tabell)
-    d$kon <- as.character(d$kon)
-    m <- if (input$flytt_tabell_matt %in% names(d)) input$flytt_tabell_matt else "flyttnetto"
-    bred <- d |>
-      select(kon, aldersgrupp, ar, all_of(m)) |>
-      tidyr::pivot_wider(names_from = ar, values_from = all_of(m)) |>
-      as.data.frame(check.names = FALSE)
-    arskol <- setdiff(names(bred), c("kon", "aldersgrupp"))
-    arskol <- arskol[order(as.numeric(arskol))]
-    bred <- bred[c("kon", "aldersgrupp", arskol)]
-    bred <- bred[order(match(bred$kon, c("Totalt", kon_ordning)),
-                       match(bred$aldersgrupp, flytt_alder_ordning)), ]
-    # En totalrad per kön (åldersgrupperna överlappar inte varandra)
-    ut <- do.call(rbind, lapply(unique(bred$kon), function(kv) {
-      x <- bred[bred$kon == kv, , drop = FALSE]
-      summarad <- data.frame(kon = kv, aldersgrupp = "Totalt", check.names = FALSE)
-      for (k in arskol) summarad[[k]] <- summa_strikt(x[[k]])   # NA om någon åldersgrupp är dold
-      rbind(x, summarad)
-    }))
-    if (delat(input$vis_flytt_tabell)) {
-      # Kvinnor och Män som kolumngrupper bredvid varandra, med åren under
-      ag <- unique(ut$aldersgrupp)
-      konv <- intersect(kon_ordning, unique(ut$kon))
-      grupper <- lapply(setNames(konv, konv), function(k) {
-        x <- ut[ut$kon == k, , drop = FALSE]
-        x[match(ag, x$aldersgrupp), arskol, drop = FALSE]
-      })
-      return(grupperad_tabell(data.frame(Åldersgrupp = ag), grupper, markera = as.character(valt_ar()),
-                              fet_rad = c("Åldersgrupp", "Totalt"), gruppfarger = kon_farger, dom = "t", ordering = FALSE, pageLength = 50))
-    }
-    names(ut)[1:2] <- c("Kön", "Åldersgrupp")
-    ut <- ut[-1]
-    dt <- visa_tabell(ut, heltal = arskol, dom = "t", ordering = FALSE, pageLength = 50)
-    dt <- DT::formatStyle(dt, "Åldersgrupp", target = "row",
-                          fontWeight = DT::styleEqual("Totalt", "bold"))
-    if (as.character(valt_ar()) %in% arskol) {
-      dt <- DT::formatStyle(dt, as.character(valt_ar()), backgroundColor = rd_farg$mark)
-    }
-    dt
+  # Flyttnetto per år (totalt) för valt distrikt, ur befolkningsserien. Flödena redovisas bara som total, inte per
+  # åldersgrupp eller kön. Valt år har starkare färg.
+  output$flyttnetto_ar_diagram <- renderSvg(bredd = 9, hojd = 6.6, {
+    df <- befolkning_urval("Totalt")
+    validate(need("flyttnetto" %in% names(df) && any(is.finite(df$flyttnetto)), "Flyttuppgift saknas för valt distrikt."))
+    df <- df[is.finite(df$flyttnetto), , drop = FALSE]
+    df$tecken <- ifelse(df$flyttnetto >= 0, "pos", "neg")
+    df$valt <- ifelse(df$ar == valt_ar(), "ja", "nej")
+    df$popup <- paste0(df$ar, "<br/>Flyttnetto ", vt(df$flyttnetto))
+    ggplot(df, aes(x = factor(ar), y = flyttnetto, fill = tecken, alpha = valt)) +
+      geom_col_interactive(aes(tooltip = popup, data_id = ar), width = 0.7, na.rm = TRUE) +
+      geom_hline(yintercept = 0, colour = "grey30", linewidth = 0.4) +
+      scale_fill_manual(values = c(pos = rd_farg$primar, neg = "#6e6e6e"), guide = "none") +
+      scale_alpha_manual(values = c(ja = 1, nej = 0.55), guide = "none") +
+      scale_y_continuous(labels = siffror) +
+      tema_app() + theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid.major.x = element_blank()) +
+      labs(title = paste("Flyttnetto per år, valt år", valt_ar()), x = NULL,
+           y = "Flyttnetto (inflyttade minus utflyttade)", caption = kalla_omr())
   })
   # Befolkningsutveckling över flera år. Serien läses ur flytt_serie_ar; saknas den används
   # flytt_summering. Valt år markeras om det finns i serien.
@@ -301,41 +193,34 @@ shinyServer(function(input, output, session) {
     attr(d, "fallback") <- fallback
     d
   }
-  # Y-axeln. Valet "Samma skala i alla distrikt" ger lika lång axel (i antal personer) i alla distrikt,
+  # Y-axeln. Alla distrikt får lika lång axel (i antal personer),
   # så att samma förändring ser lika stor ut oavsett distrikt. Axeln behöver inte börja på noll:
   # fönstret placeras kring valt distrikts egna värden, men får aldrig gå under noll.
   # Axelns längd sätts av en percentil av distriktens spridning (skala_percentil) i stället för det
   # största distriktet, annars blir alla andra distrikt platta. Har valt distrikt större spridning än
   # så förlängs axeln just där, och diagrammet säger det i undertexten. Sätt skala_percentil till 1
   # för att alltid ha exakt samma längd (då styr det mest föränderliga distriktet).
-  # Valet "Anpassad efter distriktet" zoomar in på valt distrikts värden.
   # Rutnätet har ett streck per steg; siffror skrivs ut med glesare intervall när det blir fler än tio.
   skala_percentil <- 0.9
   befolkning_yaxel <- function(val, kolumner, steg) {
     d <- befolkning_urval(val)
     r <- suppressWarnings(range(unlist(d[kolumner]), na.rm = TRUE))
     if (!all(is.finite(r))) return(NULL)
-    gemensam <- !identical(input$bef_skala, "Anpassad efter distriktet")
     forlangd <- FALSE
-    if (gemensam) {
-      alla <- befolkning_alla(val)
-      spann <- vapply(split(alla, alla$omrade), function(x) {
-        rr <- suppressWarnings(range(unlist(x[kolumner]), na.rm = TRUE))
-        if (all(is.finite(rr))) diff(rr) else NA_real_
-      }, numeric(1))
-      spann <- spann[is.finite(spann)]
-      gemensam_spann <- if (length(spann)) as.numeric(stats::quantile(spann, skala_percentil, names = FALSE)) else diff(r)
-      langd <- max(ceiling(gemensam_spann / steg) * steg + 2 * steg, 6 * steg)
-      if (diff(r) > langd - 2 * steg) {            # valt distrikt får inte plats i den gemensamma längden
-        langd <- ceiling(diff(r) / steg) * steg + 2 * steg
-        forlangd <- TRUE
-      }
-      lo <- max(0, floor((mean(r) - langd / 2) / steg) * steg)
-      hi <- lo + langd
-    } else {
-      lo <- max(0, floor(r[1] / steg) * steg - steg)
-      hi <- ceiling(r[2] / steg) * steg + steg
+    alla <- befolkning_alla(val)
+    spann <- vapply(split(alla, alla$omrade), function(x) {
+      rr <- suppressWarnings(range(unlist(x[kolumner]), na.rm = TRUE))
+      if (all(is.finite(rr))) diff(rr) else NA_real_
+    }, numeric(1))
+    spann <- spann[is.finite(spann)]
+    gemensam_spann <- if (length(spann)) as.numeric(stats::quantile(spann, skala_percentil, names = FALSE)) else diff(r)
+    langd <- max(ceiling(gemensam_spann / steg) * steg + 2 * steg, 6 * steg)
+    if (diff(r) > langd - 2 * steg) {            # valt distrikt får inte plats i den gemensamma längden
+      langd <- ceiling(diff(r) / steg) * steg + 2 * steg
+      forlangd <- TRUE
     }
+    lo <- max(0, floor((mean(r) - langd / 2) / steg) * steg)
+    hi <- lo + langd
     # Siffror på glesare intervall (steg, 2 steg, 5 steg ...) tills det är högst tio
     m <- 1
     for (kand in c(1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)) {
@@ -389,7 +274,7 @@ shinyServer(function(input, output, session) {
       tema_app() + theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom") +
       labs(title = NULL,
            subtitle = undertext(serie_not(df), axel_not(yax)), x = NULL, y = "Antal invånare",
-           caption = appdata$kalla)
+           caption = kalla_omr())
     p
   })
   output$flytt_trend_diagram <- renderSvg(bredd = 9.5, hojd = 4.6, {
@@ -411,7 +296,7 @@ shinyServer(function(input, output, session) {
       tema_app() + theme(legend.position = "bottom", axis.text.x = element_text(angle = 45, hjust = 1)) +
       labs(title = NULL,
            subtitle = undertext(axel_not(yax)),
-           x = NULL, y = "Antal personer", caption = appdata$kalla)
+           x = NULL, y = "Antal personer", caption = kalla_omr())
   })
   output$flytttabell <- renderDT({
     df <- befolkning_urval("Totalt")
@@ -465,7 +350,7 @@ shinyServer(function(input, output, session) {
       labs(title = if (netto) "Födelsenetto och flyttnetto" else "Befolkningens sammansättning",
            subtitle = if (netto) "Ruten är befolkningsförändringen (födelsenetto + flyttnetto). Dolda värden ger ingen stapel eller ruta."
            else "Kvarboende + inflyttade + födda = befolkningen. Dolda värden ger ingen stapel.",
-           x = NULL, y = "Antal personer", caption = appdata$kalla)
+           x = NULL, y = "Antal personer", caption = kalla_omr())
   })
   utbildning_kon <- reactive({
     req(input$vis_utb %in% visaval)
@@ -484,7 +369,7 @@ shinyServer(function(input, output, session) {
     mx <- suppressWarnings(max(unlist(u), na.rm = TRUE))
     if (is.finite(mx)) mx * 1.05 else NA_real_
   })
-  # Antal eller andel för utbildning. Andelarna är röjandegranskade i pipelinen (andel_<nivå>, 0–1)
+  # Antal eller andel för utbildning. Andelarna är röjandegranskade i förväg (andel_<nivå>, 0–1)
   # och visas i procent; appen räknar inga andelar själv.
   utb_andel <- reactive(identical(input$vis_utb_enhet, "Andel"))
   utb_kolumner <- reactive({
@@ -494,7 +379,7 @@ shinyServer(function(input, output, session) {
   output$utbildning <- renderSvg(bredd = 10.5, hojd = 4.4, {
     andel <- utb_andel()
     validate(need(!andel || utb_finns_andel(),
-                  "Andelar saknas i tabellen. Kör om pipelinen (roj_alla) och läs in ale.utbildning på nytt."))
+                  "Andelar finns inte i uppgifterna. Välj Antal i stället."))
     kol <- utb_kolumner()
     lang <- utbildningsurval() |>
       select(kon, all_of(kol)) |>
@@ -518,15 +403,15 @@ shinyServer(function(input, output, session) {
         scale_fill_manual(values = kon_farger, name = NULL) +
         y_skala +
         tema_app() + theme(legend.position = "bottom") +
-        labs(title = paste("Utbildningsnivå, uppdelat på kön", valt_ar()),
-             x = NULL, y = y_titel, caption = appdata$kalla)
+        labs(title = paste("Utbildningsnivå (25–65 år), uppdelat på kön", valt_ar()),
+             x = NULL, y = y_titel, caption = kalla_omr())
     } else {
       p <- ggplot(lang, aes(niva, antal)) +
         geom_col_interactive(aes(tooltip = popup, data_id = niva), fill = rd_farg$primar, na.rm = TRUE) +
         y_skala +
         tema_app() +
-        labs(title = paste("Utbildningsnivå – Totalt", valt_ar()),
-             x = NULL, y = y_titel, caption = appdata$kalla)
+        labs(title = paste("Utbildningsnivå (25–65 år) – Totalt", valt_ar()),
+             x = NULL, y = y_titel, caption = kalla_omr())
     }
     if (!andel && is.finite(utbildning_ymax())) p <- p + coord_cartesian(ylim = c(0, utbildning_ymax()))
     p
@@ -545,7 +430,7 @@ shinyServer(function(input, output, session) {
                  Orsak = if (is.null(orsak) || is.na(orsak)) "" else unname(orsak),
                  check.names = FALSE, stringsAsFactors = FALSE)
     })
-    visa_tabell(do.call(rbind, rad), heltal = c("Rader", "Distrikt"), dom = "t", ordering = FALSE,
+    visa_tabell(do.call(rbind, rad), heltal = c("Rader", "Distrikt"), rojd = FALSE, knappar = FALSE, dom = "t", ordering = FALSE,
                 pageLength = 50)
   })
   output$jamforelsestatus <- renderText({
@@ -570,23 +455,24 @@ shinyServer(function(input, output, session) {
     df$popup <- paste0(df$namn, " (", df$omrade, ")<br/>", vt(df$varde))
     ggplot(df, aes(etikett, varde, fill = valt)) +
       geom_col_interactive(aes(tooltip = popup, data_id = omrade)) + coord_flip() +
+      scale_x_discrete(labels = luft_etikett) +
       scale_fill_manual(values = c("FALSE" = rd_farg$ljus, "TRUE" = rd_farg$bla_djup),
                         guide = "none") +
       scale_y_continuous(labels = siffror, expand = expansion(mult = c(0, 0.05))) +
-      theme_minimal(base_size = 12) +
+      theme_minimal(base_size = 12) + tema_liggande() +
       labs(title = names(indikatornamn)[match(input$indikator, indikatornamn)],
            x = NULL, y = if (input$indikator %in% c("medel_ink", "median_ink")) "Kronor" else "Antal",
-           caption = appdata$kalla)
+           caption = kalla_omr(omrade = FALSE))
   })
   output$jamforelsetabell <- renderDT({
     df <- jamforelsedata() |>
       transmute(Distriktskod = omrade, Distrikt = namn, Värde = varde,
                 `Valt distrikt` = ifelse(valt, "Ja", ""))
     datatable(df, rownames = FALSE, escape = TRUE, selection = "single",
-              options = list(pageLength = 25, order = list(), language = list(
-                search = "Sök:", emptyTable = "Inga uppgifter", zeroRecords = "Inga träffar"
-              )))
-  }, server = TRUE)
+              extensions = "Buttons", caption = rojd_rubrik(),
+              options = list(pageLength = 25, order = list(), dom = "Bfrtip", buttons = dt_knappar(TRUE),
+                             language = list(search = "Sök:", emptyTable = "Inga uppgifter", zeroRecords = "Inga träffar")))
+  }, server = FALSE, omrade = FALSE, ar = valt_ar())
   observeEvent(input$jamforelsetabell_rows_selected, {
     rad <- input$jamforelsetabell_rows_selected
     df <- jamforelsedata()
@@ -665,7 +551,7 @@ shinyServer(function(input, output, session) {
                          limits = c(0, NA), expand = expansion(mult = c(0, 0.06))) +
       tema_app() + theme(legend.position = "bottom") +
       labs(title = if (andel) "Andel av personbilarna per drivmedel" else "Antal personbilar per drivmedel",
-           x = NULL, y = if (andel) "Andel av personbilarna" else "Antal personbilar", caption = appdata$kalla)
+           x = NULL, y = if (andel) "Andel av personbilarna" else "Antal personbilar", caption = kalla_omr(rojd = FALSE))
   }
   bilar_linjer_tabell_dt <- function(andel) {
     req(length(input$bilar_urval) > 0)
@@ -676,7 +562,7 @@ shinyServer(function(input, output, session) {
     bred$Drivmedel <- as.character(bred$Drivmedel)
     ar_kol <- setdiff(names(bred), "Drivmedel")
     bred <- bred[c("Drivmedel", ar_kol[order(as.numeric(ar_kol))])]
-    dt <- visa_tabell(bred, dom = "t", ordering = FALSE, pageLength = 20)
+    dt <- visa_tabell(bred, rojd = FALSE, dom = "t", ordering = FALSE, pageLength = 20)
     DT::formatRound(dt, setdiff(names(bred), "Drivmedel"), digits = if (andel) 1 else 0, mark = " ", dec.mark = ",")
   }
   output$bilar_linjer_antal <- renderSvg(bredd = 12, hojd = 8, bilar_linjer_plot(FALSE))
@@ -727,11 +613,12 @@ shinyServer(function(input, output, session) {
     mn <- names(bilar_matt)[match(input$bilar_matt, bilar_matt)]
     ggplot(d, aes(namn, andel, fill = markerad)) +
       geom_col_interactive(aes(tooltip = popup, data_id = paste(kod, namn))) + coord_flip() +
+      scale_x_discrete(labels = luft_etikett) +
       scale_fill_manual(values = c(valt = rd_farg$primar_mork, ovriga = rd_farg$ljus, annan = rd_farg$gra),
                         guide = "none") +
       scale_y_continuous(labels = function(x) paste0(format(x, decimal.mark = ",", trim = TRUE), " %"),
                          expand = expansion(mult = c(0, 0.05))) +
-      tema_app() +
+      tema_app() + tema_liggande() +
       labs(title = paste0(mn, ", andel av personbilarna ", bilar_ar()), x = NULL, y = "Andel",
            caption = appdata$kalla)
   })
@@ -739,9 +626,9 @@ shinyServer(function(input, output, session) {
     d <- bilar_jamfor_data()
     ut <- data.frame(Namn = d$namn, Andel = d$andel, check.names = FALSE)
     ut <- ut[order(-ut$Andel), , drop = FALSE]
-    dt <- visa_tabell(ut, dom = "t", ordering = FALSE, pageLength = 50)
+    dt <- visa_tabell(ut, rojd = FALSE, dom = "t", ordering = FALSE, pageLength = 50)
     DT::formatRound(dt, "Andel", digits = 1, mark = " ", dec.mark = ",")
-  })
+  }, omrade = FALSE, ar = bilar_ar())
 
   # Jämförelse över år: andelen (valt mått) för alla distrikt eller kommuner, ett värde per år
   bilar_over_ar_data <- reactive({
@@ -824,7 +711,7 @@ shinyServer(function(input, output, session) {
     arskol <- setdiff(names(bred), "Namn")
     bred <- bred[c("Namn", arskol[order(as.numeric(arskol))])]
     arskol <- setdiff(names(bred), "Namn")
-    dt <- visa_tabell(bred, dom = "t", ordering = FALSE, pageLength = 50)
+    dt <- visa_tabell(bred, rojd = FALSE, dom = "t", ordering = FALSE, pageLength = 50)
     dt <- DT::formatRound(dt, arskol, digits = 1, mark = " ", dec.mark = ",")
     valtnamn <- unique(d$namn[d$markerad == "valt"])
     if (length(valtnamn))
@@ -832,7 +719,7 @@ shinyServer(function(input, output, session) {
                             backgroundColor = DT::styleEqual(valtnamn, rep(rd_farg$mark, length(valtnamn))),
                             fontWeight = DT::styleEqual(valtnamn, rep("bold", length(valtnamn))))
     dt
-  })
+  }, omrade = FALSE)
 
   # ---- Jämför områden: befolkningsförändring över år ---------------------------
   # Varje distrikt jämförs med sitt första år i serien (= 0). Valt distrikt är markerat.
@@ -878,9 +765,9 @@ shinyServer(function(input, output, session) {
       scale_y_continuous(labels = if (pr) function(x) paste0(format(x, decimal.mark = ",", trim = TRUE), " %") else siffror) +
       tema_app() + theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
       labs(title = if (pr) "Befolkningsförändring sedan första året" else "Befolkningsförändring i antal personer sedan första året",
-           subtitle = paste0(unique(valt$namn)[1], " är mörkblått, övriga distrikt är grå"),
+           subtitle = paste0(unique(valt$namn)[1], " är mörkgrått, övriga distrikt är grå"),
            x = NULL, y = if (pr) "Förändring, procent" else "Förändring, antal personer",
-           caption = appdata$kalla)
+           caption = kalla_omr(omrade = FALSE))
   })
   output$bef_jamfor_tabell <- renderDT({
     d <- bef_forandring_data()
@@ -897,12 +784,12 @@ shinyServer(function(input, output, session) {
     DT::formatStyle(dt, "Distrikt", target = "row",
                     backgroundColor = DT::styleEqual(valtnamn, rep(rd_farg$mark, length(valtnamn))),
                     fontWeight = DT::styleEqual(valtnamn, rep("bold", length(valtnamn))))
-  })
+  }, omrade = FALSE)
   output$utbildningstabell <- renderDT({
     o <- valt_omrade(); a <- valt_ar()
     andel <- utb_andel()
     validate(need(!andel || utb_finns_andel(),
-                  "Andelar saknas i tabellen. Kör om pipelinen (roj_alla) och läs in ale.utbildning på nytt."))
+                  "Andelar finns inte i uppgifterna. Välj Antal i stället."))
     # Alla könsrader för valt distrikt och år; dolda värden visas som –
     d <- filter(appdata$utbildning, omrade == o, ar == a)
     d <- d[order(match(d$kon, c("Totalt", kon_ordning))), , drop = FALSE]
@@ -1091,11 +978,15 @@ shinyServer(function(input, output, session) {
     req(input$ink_matt %in% unname(inkomstmatt))
     df <- inkomsturval()
     validate(need(nrow(df) > 0 && any(is.finite(df[[input$ink_matt]])),
-                  "Inkomstuppgift saknas för valt urval. Totalt visas bara om tabellen har totalrader (kön = totalt). Kör om pipelinen eller välj Uppdelat på kön."))
-    # Fasta axlar: alla åldersgrupper visas alltid på x-axeln, och y-axeln går till störst
+                  "Inkomstuppgift saknas för valt urval. Prova Uppdelat på kön."))
+    # Fasta axlar: x-axeln visar de åldersgrupper som har ett värde för något kön eller år i valt distrikt
+    # (grupper utan stapel, till exempel de under 18 år, tas bort), och y-axeln går till störst
     # värde bland alla kön och år i valt distrikt, så Totalt och uppdelning på kön går att jämföra.
-    df$aldersgrupp <- factor(df$aldersgrupp, levels = aldersgruppsordning)
-    ink <- appdata$inkomst[appdata$inkomst$omrade == valt_omrade(), input$ink_matt]
+    ink_distrikt <- appdata$inkomst[appdata$inkomst$omrade == valt_omrade(), , drop = FALSE]
+    ink <- ink_distrikt[[input$ink_matt]]
+    grupper_med_varde <- aldersgruppsordning[aldersgruppsordning %in% ink_distrikt$aldersgrupp[is.finite(ink)]]
+    df <- df[df$aldersgrupp %in% grupper_med_varde, , drop = FALSE]
+    df$aldersgrupp <- factor(df$aldersgrupp, levels = grupper_med_varde)
     ymax <- suppressWarnings(max(ink, na.rm = TRUE))
     titel <- paste(names(inkomstmatt)[match(input$ink_matt, inkomstmatt)], "per åldersgrupp –",
                    if (delat(input$vis_ink)) "uppdelat på kön" else "Totalt", valt_ar())
@@ -1117,7 +1008,7 @@ shinyServer(function(input, output, session) {
       tema_app() +
       theme(axis.text.x = element_text(angle = 45, hjust = 1),
             legend.position = if (delat(input$vis_ink)) "bottom" else "none") +
-      labs(title = titel, x = NULL, y = "Kronor", caption = appdata$kalla)
+      labs(title = titel, x = NULL, y = "Kronor", caption = kalla_omr())
   })
   output$inkomst_tabell <- renderDT({
     if (is.null(appdata$inkomst)) return(visa_tabell(tom_tabell()))
@@ -1164,7 +1055,7 @@ shinyServer(function(input, output, session) {
       scale_y_continuous(labels = siffror, expand = expansion(mult = c(0, 0.05))) +
       tema_app() + theme(legend.position = "bottom") +
       labs(title = "Hushållens disponibla inkomst", x = NULL, y = "Kronor",
-           caption = appdata$kalla)
+           caption = kalla_omr())
   })
   output$hushall_tabell <- renderDT({
     if (is.null(appdata$hushall_inkomst)) return(visa_tabell(tom_tabell()))
@@ -1201,7 +1092,7 @@ shinyServer(function(input, output, session) {
       tema_app() +
       labs(title = paste("Ekonomisk standard – andel hushåll per kvartil", valt_ar()),
            x = NULL, y = "Andel hushåll",
-           caption = paste0("Kvartilgränser för hela riket. Streckad linje: 25 %. ", appdata$kalla))
+           caption = paste0("Distrikt: ", valt_namn(), "\nKvartilgränser för hela riket. Streckad linje: 25 %. ", kalla_omr(omrade = FALSE)))
   })
   output$ekstandard_tabell <- renderDT({
     if (is.null(appdata$ekonomisk_standard)) return(visa_tabell(tom_tabell()))
@@ -1271,7 +1162,7 @@ shinyServer(function(input, output, session) {
       scale_y_continuous(labels = siffror, expand = expansion(mult = c(0, 0.05))) +
       tema_app() +
       labs(title = paste("Förvärvsarbetande efter åldersgrupp", a),
-           x = NULL, y = "Antal personer", caption = appdata$kalla)
+           x = NULL, y = "Antal personer", caption = kalla_omr())
   })
   output$arbm_alder_tabell <- renderDT({
     if (is.null(appdata$sysselsattning_alder)) return(visa_tabell(tom_tabell()))
@@ -1314,7 +1205,7 @@ shinyServer(function(input, output, session) {
       tema_app() +
       theme(legend.position = if (delat(input$vis_arbm)) "bottom" else "none") +
       labs(title = NULL,          # rubriken står i kortet
-           x = NULL, y = "Antal personer", caption = appdata$kalla)
+           x = NULL, y = "Antal personer", caption = kalla_omr())
   })
   output$arbm_kon_tabell <- renderDT({
     if (is.null(appdata$sysselsattning_kon)) return(visa_tabell(tom_tabell()))
@@ -1330,7 +1221,8 @@ shinyServer(function(input, output, session) {
 
   # ---- Pendling (Arbetsmarknad) ---------------------------------------------
   pend_etiketter <- c(borarbetar = "Bor och arbetar i området", inpendling = "Inpendling",
-                      utpendling = "Utpendling", dagbef = "Dagbefolkning", nattbef = "Nattbefolkning")
+                      utpendling = "Utpendling", dagbef = "Dagbefolkning", nattbef = "Nattbefolkning",
+                      uppgift_arb_saknas = "Koordinater för arbetsplats saknas")   # bortfall: bor i distriktet men arbetsställets läge saknas
   # Pendlingen för valt distrikt, alla år: Totalt, eller uppdelat på kvinnor och män.
   # Saknas totalrader beräknas Totalt som summan av kvinnor och män.
   pend_urval <- function(val) {
@@ -1374,10 +1266,11 @@ shinyServer(function(input, output, session) {
         geom_text(aes(label = siffror(antal)), hjust = -0.2, size = 3.6, na.rm = TRUE)
     }
     p + coord_flip(ylim = c(0, xmax)) +
+      scale_x_discrete(labels = luft_etikett) +
       scale_y_continuous(labels = siffror) +
-      tema_app() +
+      tema_app() + tema_liggande() +
       theme(legend.position = if (delat(input$vis_pend)) "bottom" else "none") +
-      labs(title = paste("Pendling", valt_ar()), x = NULL, y = "Antal personer", caption = appdata$kalla)
+      labs(title = paste("Pendling", valt_ar()), x = NULL, y = "Antal personer", caption = kalla_omr())
   })
   # ---- Största utpendlingsriktningar på karta -------------------------------
   makeActiveBinding("riktning_farger", function() c(rd_farg$primar_mork, rd_farg$accent, rd_farg$ljus),
@@ -1525,6 +1418,8 @@ shinyServer(function(input, output, session) {
     df <- syss_alder_urval()
     ut <- data.frame(Rad = df$etikett, df[alderskolumner], check.names = FALSE,
                      stringsAsFactors = FALSE)
+    # Läsbara kolumnrubriker: 16_24_ar blir "16–24 år" och 66_ar blir "66+ år"
+    names(ut)[match(alderskolumner, names(ut))] <- snygg_alder(alderskolumner)
     # Summa är NA (–) om någon åldersgrupp är dold
     if (length(summakolumner)) ut$Summa <- apply(df[summakolumner], 1, summa_strikt)
     visa_tabell_dold(ut, heltal = setdiff(names(ut), "Rad"))
@@ -1628,6 +1523,20 @@ shinyServer(function(input, output, session) {
       lang
     }
   })
+  # Andelar med en decimal som summerar till exakt 100,0 per stapel (största rest-metoden, räknad i tiondels procent).
+  # Vid lika rest går den tidigaste raden först, så resultatet blir detsamma varje gång.
+  andelar_summa_100 <- function(x) {
+    tot <- sum(x)
+    if (!is.finite(tot) || tot <= 0) return(rep(NA_real_, length(x)))
+    p <- 1000 * x / tot
+    g <- floor(p)
+    rest <- round(1000 - sum(g))
+    if (rest > 0) {
+      ix <- order(-(p - g), seq_along(p))[seq_len(rest)]
+      g[ix] <- g[ix] + 1
+    }
+    g / 10
+  }
   output$fordelning_diagram <- renderGirafe({
     d <- fordelning_data()
     d$antal[is.na(d$antal)] <- 0
@@ -1635,11 +1544,11 @@ shinyServer(function(input, output, session) {
     ordning <- okand_sist(c(ordning[ordning %in% d$etikett], setdiff(setdiff(unique(d$etikett), ordning), dolt_etikett)))
     if (dolt_etikett %in% d$etikett) ordning <- c(ordning, dolt_etikett)      # bortfallet sist
     d$etikett <- factor(d$etikett, levels = ordning)
-    d <- d |> group_by(stapel) |> mutate(andel = antal / sum(antal)) |> ungroup()
+    d <- d |> group_by(stapel) |> mutate(procent = andelar_summa_100(antal), andel = procent / 100) |> ungroup()
     validate(need(any(is.finite(d$andel)), "Uppgift saknas för valt urval."))
-    # Popup vid hovring: rad, andel och antal
+    # Popup vid hovring: rad, andel (en decimal, summerar till 100,0 per stapel) och antal
     d$popup <- paste0(d$etikett, "<br/>", d$stapel, ": ",
-                      formatC(100 * d$andel, format = "f", digits = 1, decimal.mark = ","), " %",
+                      formatC(d$procent, format = "f", digits = 1, decimal.mark = ","), " %",
                       " (", siffror(d$antal), " personer)")
     p <- ggplot(d, aes(andel, stapel, fill = etikett)) +
       geom_col_interactive(aes(tooltip = popup, data_id = paste(stapel, etikett)), width = 0.7) +
@@ -1653,10 +1562,9 @@ shinyServer(function(input, output, session) {
             legend.spacing.x = unit(10, "pt")) +
       labs(title = paste("Fördelning på", tolower(blocketikett(input$syss_block)), valt_ar()),
            x = "Andel av förvärvsarbetande", y = NULL,
-           caption = paste("Andelarna räknas på summan av raderna; rader som överlappar ger skev fördelning.",
-                           "Dolda värden visas sammanlagt som en grå stapeldel.", appdata$kalla))
+           caption = paste0("Distrikt: ", valt_namn(), "\nAndelarna räknas på summan av raderna; rader som överlappar ger skev fördelning. ", kalla_omr(omrade = FALSE)))
     girafe_alt(ggobj = p, width_svg = 19, height_svg = 3.2 + 0.42 * ceiling(length(ordning) / 3),
-               options = giraf_val)
+               options = giraf_med_namn())
   })
   # Staplar med näringsgrenens namn vid axeln. Webbläsarens typsnitt (Poppins) är bredare än det
   # textmått diagrammet räknar med, så texten får ett fast avstånd till staplarna (margin r) och
@@ -1677,7 +1585,7 @@ shinyServer(function(input, output, session) {
       ordning <- c(dolt_etikett, if (!delat(input$vis_syss)) delvis_etikett, ordning)
     }
     titel <- paste("Förvärvsarbetande –", tolower(blocketikett(input$syss_block)), valt_ar())
-    bildtext <- paste("Rader kan överlappa; summera inte över rader. Dolda värden visas sammanlagt i en grå stapel. I totalvyn visas även synliga personer på rader där bara ena könet är dolt som en egen, mörkare grå stapel.", appdata$kalla)
+    bildtext <- paste0("Distrikt: ", valt_namn(), "\nRader kan överlappa; summera inte över rader. ", kalla_omr(omrade = FALSE))
     farger <- farg_for(unique(ordning))
     if (delat(input$vis_syss)) {
       df <- df |>
@@ -1716,13 +1624,13 @@ shinyServer(function(input, output, session) {
         labs(title = paste(titel, "– Totalt"), x = NULL, y = "Antal personer", caption = bildtext)
     }
     girafe_alt(ggobj = p, width_svg = 16, height_svg = max(4.5, 1.6 + 0.52 * nlevels(factor(df$etikett)) * (if (delat(input$vis_syss)) 1.2 else 1)),
-               options = giraf_val)
+               options = giraf_med_namn())
   })
   # Bubbeldiagram (packed circles) över samma data som staplarna, ritat med skapa_packed_circles()
   # ur rddiagram. Funktionen returnerar ett statiskt ggplot-objekt (inte girafe), så diagrammet
-  # saknar hovringsruta. Filsparning, logga och hämtning av färgnyckel från GitHub stängs av här:
+  # saknar hovringsruta. Filsparning och logga stängs av här:
   # färgerna kommer från appens egen färgkodning (samma som staplarna).
-  output$syss_cirkel_diagram <- renderPlot({
+  syss_cirkel_plot <- reactive({
     validate(need(requireNamespace("rddiagram", quietly = TRUE) &&
                     requireNamespace("packcircles", quietly = TRUE) &&
                     requireNamespace("ggforce", quietly = TRUE),
@@ -1763,7 +1671,7 @@ shinyServer(function(input, output, session) {
         autoladda_typsnitt = FALSE, font = statisk_font(),
         legend_radbryt = 30, storlek_legend = 10,
         titel = paste("Sysselsatta per", tolower(blocketikett(input$syss_block))),   # t.ex. "Sysselsatta per sektor"
-        diagram_caption = appdata$kalla),
+        diagram_caption = kalla_omr()),
       error = function(e) validate(paste("Bubbeldiagrammet kunde inte ritas:", conditionMessage(e))))
     # Funktionen sorterar legenden alfabetiskt. Här ersätts färgskalan så att förklaringsrutorna
     # ligger i storleksordning (störst totalt antal först, kön sammanräknade), med samma
@@ -1774,7 +1682,16 @@ shinyServer(function(input, output, session) {
                                  character(1)), ordning)
     suppressMessages(p + ggplot2::scale_fill_manual(values = palett, name = NULL,
                                                     breaks = ordning, labels = etiketter))
-  }, res = 96)
+  })
+  output$syss_cirkel_diagram <- renderPlot(syss_cirkel_plot(), res = 96)
+  # Bubbeldiagrammet har ingen verktygsfält som de andra diagrammen, så det får en egen nedladdning som PNG.
+  # Bilden är samma diagram med distrikt, källa och röjandetext i bildtexten.
+  output$syss_cirkel_ladda <- downloadHandler(
+    filename = function() paste0("lokala_ekonomier_", fil_slug(valt_namn()), "_sysselsatta_", valt_ar(), ".png"),
+    content = function(file) {
+      ggplot2::ggsave(file, plot = syss_cirkel_plot(), width = 11, height = 6.5, dpi = 150, bg = "white")   # ungefär samma proportioner som på skärmen (620 px hög)
+    },
+    contentType = "image/png")
   output$syss_kon_tabell <- renderDT({
     if (is.null(appdata$sysselsattning_kon)) return(visa_tabell(tom_tabell()))
     df <- syss_kon_urval()
@@ -1817,12 +1734,13 @@ shinyServer(function(input, output, session) {
       scale_y_continuous(labels = siffror, expand = expansion(mult = c(0, 0.08))) +
       tema_app() +
       labs(title = titel, x = NULL, y = y_titel,
-           caption = paste0(appdata$kalla, ". Staplar för dolda värden utelämnas."))
+           caption = paste0(kalla_omr(), ". Staplar för dolda värden utelämnas."))
     # Liggande staplar: långa etiketter bryts över flera rader, och ett litet extra mellanrum läggs efter texten.
     # Utan det räknar diagrammet ut textens bredd med ett smalare typsnitt än Poppins i webbläsaren, och
     # etiketterna går in under staplarna.
-    bryt <- function(x) vapply(strwrap(x, width = 34, simplify = FALSE), function(r) paste0(paste(r, collapse = "\n"), "\u00a0\u00a0\u00a0"), "")
-    if (vandra) p + scale_x_discrete(labels = bryt) + coord_flip() + theme(axis.text.y = element_text(lineheight = 0.9, size = rel(0.8)))
+    # Varje rad får eget mellanrum (inte bara den sista), och texten får ett fast avstånd till staplarna.
+    bryt <- function(x) vapply(strwrap(x, width = 34, simplify = FALSE), function(r) paste(paste0(r, "\u00a0\u00a0\u00a0\u00a0"), collapse = "\n"), "")
+    if (vandra) p + scale_x_discrete(labels = bryt) + coord_flip() + theme(axis.text.y = element_text(lineheight = 0.9, size = rel(0.8), margin = margin(r = 14)))
     else p + theme(axis.text.x = element_text(angle = 30, hjust = 1))
   }
 
@@ -1854,7 +1772,7 @@ shinyServer(function(input, output, session) {
     p + scale_y_continuous(labels = siffror, expand = expansion(mult = c(0, 0.08))) +
       tema_app() + theme(legend.position = if (delat(input$vis_civil)) "bottom" else "none") +
       labs(title = paste("Civilstånd, personer 18 år och äldre", valt_ar()), x = NULL, y = "Antal personer",
-           caption = paste0(appdata$kalla, ". Staplar för dolda värden utelämnas."))
+           caption = paste0(kalla_omr(), ". Staplar för dolda värden utelämnas."))
   })
   output$civil_tabell <- renderDT({
     if (is.null(appdata$flytt_civilstand)) return(visa_tabell(tom_tabell()))
@@ -1900,7 +1818,7 @@ shinyServer(function(input, output, session) {
       tema_app() + theme(legend.position = if (delat(input$vis_samink)) "bottom" else "none") +
       labs(title = paste(names(samink_matt)[match(m, samink_matt)], "– sammanräknad förvärvsinkomst", valt_ar()),
            x = NULL, y = if (m == "antal_ind") "Antal personer" else "Kronor",
-           caption = paste0(appdata$kalla, ". Staplar för dolda värden utelämnas."))
+           caption = paste0(kalla_omr(), ". Staplar för dolda värden utelämnas."))
   })
   output$samink_tabell <- renderDT({
     if (is.null(appdata$sammanraknad_forv_inkomst)) return(visa_tabell(tom_tabell()))
@@ -1960,10 +1878,21 @@ shinyServer(function(input, output, session) {
     }
     if (is.null(grupp)) bygg(d) else do.call(rbind, lapply(split(d, factor(d[[grupp]], levels = unique(d[[grupp]]))), bygg))
   }
-  kons_tabell <- function(d) {
+  # tom_total = kolumner (originalnamn) där totalraden ska vara tom, till exempel kostnad per person, som inte
+  # ska visas som ett genomsnitt i totalraden. Cellen blir tom och inte "–", eftersom "–" betyder dolt värde.
+  kons_tabell <- function(d, tom_total = character()) {
     d <- d[setdiff(names(d), c("ar", "omrade"))]
     names(d) <- ifelse(names(d) %in% names(kons_namn), unname(kons_namn[names(d)]), gsub("_", " ", names(d)))
-    dt <- visa_tabell_dold(d, heltal = names(d)[vapply(d, is.numeric, logical(1))], dom = "t", ordering = FALSE, pageLength = 50)
+    tomma <- which(names(d) %in% unname(kons_namn[tom_total])) - 1L
+    tom_def <- lapply(tomma, function(i) list(targets = i, className = "dt-right", render = DT::JS(
+      "function(d, type, row) {",
+      "  if (type !== 'display') return d;",
+      "  if (row[0] === 'Totalt') return '';",
+      "  if (d === null || d === undefined) return '\u2013';",
+      "  return $.fn.dataTable.render.number(' ', ',', 0).display(d);",
+      "}")))
+    dt <- visa_tabell_dold(d, heltal = names(d)[vapply(d, is.numeric, logical(1))], dom = "t", ordering = FALSE, pageLength = 50,
+                           columnDefs = tom_def)
     dt <- DT::formatStyle(dt, names(d)[1], target = "row", fontWeight = DT::styleEqual("Totalt", "bold"))
     if ("Kön" %in% names(d)) dt <- kon_bakgrund(dt, radkol = "Kön")
     dt
@@ -1974,8 +1903,10 @@ shinyServer(function(input, output, session) {
     d <- d[order(suppressWarnings(as.numeric(sub("^(\\d+).*$", "\\1", d$hushallsstorlek))), d$hushallsstorlek), ]   # sammanslagna grupper ("5+", "3-4") sorteras på första talet
     kol <- intersect(c("hushallsstorlek", "storlek_hushall", "kostnad_per_ar", "kostnad_per_ar_tot"), names(d))
     d <- d[kol]
+    # Totalraden visar bara summor (antal hushåll och total kostnad per år), inget genomsnitt per hushåll
     kons_tabell(kons_med_total(d, "hushallsstorlek", "storlek_hushall", "kostnad_per_ar_tot",
-                               snitt = c(kostnad_per_ar = "kostnad_per_ar_tot")))
+                               snitt = character(0)),
+                tom_total = intersect("kostnad_per_ar", names(d)))
   })
   output$kons_ind_tabell <- renderDT({
     if (is.null(appdata$konsumtion_ind)) return(visa_tabell(tom_tabell()))
@@ -1989,9 +1920,35 @@ shinyServer(function(input, output, session) {
     arskol <- intersect(c("antal_ind", "mat_per_ar", "hygien_per_ar", "mat_per_ar_tot", "hygien_per_ar_tot"), names(d))
     d <- d[c("aldersgrupp", if (delad) "kon", arskol)]
     summa <- intersect(c("mat_per_ar_tot", "hygien_per_ar_tot"), names(d))
-    snitt <- c(mat_per_ar = "mat_per_ar_tot", hygien_per_ar = "hygien_per_ar_tot")
-    kons_tabell(kons_med_total(d, "aldersgrupp", "antal_ind", summa, snitt = snitt[names(snitt) %in% names(d)],
-                               grupp = if (delad) "kon"))
+    # Totalraden visar bara summor (antal personer, total mat och total hygien per år), inget genomsnitt per person
+    kons_tabell(kons_med_total(d, "aldersgrupp", "antal_ind", summa, snitt = character(0),
+                               grupp = if (delad) "kon"),
+                tom_total = intersect(c("mat_per_ar", "hygien_per_ar"), names(d)))
+  })
+
+  # Summering av årskostnaden för förbrukningsvaror för hushåll, mat och hygien (valt distrikt och år).
+  # Strikt summa: är någon grupp dold blir delsumman NA och visas som –, så att en delsumma
+  # inte ser ut som hela summan. Könsuppdelade rader räknas inte med (bara totalraden), annars dubbleras summan.
+  output$kons_summering <- renderUI({
+    delsumma <- function(tabell, kol, filtrera_kon = FALSE) {
+      if (is.null(appdata[[tabell]]) || !kol %in% names(appdata[[tabell]])) return(NA_real_)
+      d <- nytt_urval(tabell)
+      if (filtrera_kon && "kon" %in% names(d)) d <- d[d$kon %in% "Totalt", , drop = FALSE]
+      if (!nrow(d)) return(NA_real_)
+      summa_strikt(d[[kol]])
+    }
+    hus <- delsumma("konsumtion_hus", "kostnad_per_ar_tot")
+    mat <- delsumma("konsumtion_ind", "mat_per_ar_tot", TRUE)
+    hyg <- delsumma("konsumtion_ind", "hygien_per_ar_tot", TRUE)
+    kr <- function(x) if (is.finite(x)) paste(formatC(round(x), format = "d", big.mark = " "), "kr") else "–"
+    rad <- function(namn, x, fet = FALSE) {
+      div(style = paste0("display:flex; justify-content:space-between; gap:16px; padding:6px 0; border-bottom:1px solid #e6e6e6;",
+                         if (fet) " font-weight:700; font-size:1.15em; border-bottom:none; padding-top:12px;" else ""),
+          span(namn), span(kr(x), style = "white-space:nowrap;"))
+    }
+    tot <- if (all(is.finite(c(hus, mat, hyg)))) hus + mat + hyg else NA_real_
+    div(rad("Förbrukningsvaror för hushåll", hus), rad("Mat", mat), rad("Hygien", hyg), rad("Sammanlagt per år", tot, fet = TRUE),
+        div(class = "rd-subtitle", style = "margin-top:8px;", dolt_not))
   })
 
   # ---- Näringsliv: företag (arbetsställen, anställda, omsättning) ----
@@ -2063,7 +2020,7 @@ shinyServer(function(input, output, session) {
   # ---- Notiser om dolda värden -----------------------------------------------
   # Visas under ett diagram eller en tabell när något värde saknas (– eller utelämnad stapel). Orsaken
   # (för få personer) är densamma överallt och visas inte per cell.
-  notis_text <- "– betyder att uppgiften inte visas eftersom antalet är för litet. En stapel som saknas har samma orsak."
+  notis_text <- "– betyder att uppgiften inte visas, till exempel när för få personer eller arbetsställen ligger bakom värdet. En stapel som saknas har samma orsak."
   har_dolda <- function(df, kol = NULL) {
     if (is.null(df) || !nrow(df)) return(FALSE)
     if (is.null(kol)) kol <- names(df)[vapply(df, is.numeric, logical(1))]
@@ -2076,14 +2033,6 @@ shinyServer(function(input, output, session) {
     if (har) div(class = "rd-notis", paste(c(notis_text, extra), collapse = " "))
   })
   output$notis_flytt_serie <- notis(function() har_dolda(befolkning_urval("Totalt")))
-  output$notis_flytt_alder_oversikt <- notis(function() har_dolda(flytt_alder_kon(), "flyttnetto"))
-  output$notis_flytt_alder_tabell <- notis(function() {
-    d <- flytt_kon_urval(input$vis_flytt_tabell)
-    # Totalraden är dold om någon åldersgrupp är dold, så en dold cell räcker
-    m <- if (identical(input$vy_flytt_tab, "Alla år") && input$flytt_tabell_matt %in% names(d))
-      input$flytt_tabell_matt else intersect(c("inflyttad", "utflyttad", "flyttnetto"), names(d))
-    har_dolda(if (identical(input$vy_flytt_tab, "Alla år")) d else d[d$ar == valt_ar(), , drop = FALSE], m)
-  }, extra = "Totalraden visas inte (–) när någon åldersgrupp är dold.")
   output$notis_civil <- notis(function() har_dolda(civil_lang(), "antal"))
   output$notis_utb <- notis(function() {
     d <- utbildningsurval()
@@ -2143,7 +2092,7 @@ shinyServer(function(input, output, session) {
                  k_eftergym = {
                    d <- appdata$utbildning
                    validate(need("andel_eftergymnasial" %in% names(d),
-                                 "Andel eftergymnasial saknas. Kör om roj_alla och läs in ale.utbildning på nytt."))
+                                 "Andel med eftergymnasial utbildning finns inte i uppgifterna."))
                    d <- d[d$ar == a & d$kon == "Totalt", , drop = FALSE]
                    v <- d$andel_eftergymnasial * 100                 # publicerad, röjandegranskad andel
                    f <- hamta_flaggor("utbildning")                  # rang_ok = FALSE: för litet underlag för jämförelse
@@ -2190,6 +2139,36 @@ shinyServer(function(input, output, session) {
     } else {
       colorNumeric(c("#a8d8ea", "#3d9cc0", "#0b5f82", "#06384f"), domain = range(v), na.color = kart_na_farg, reverse = reverse)
     }
+  }
+  # Egen teckenförklaring med färggradient. leaflets inbyggda förklaring placerar siffrorna ungefär och
+  # de hamnar inte vid sina gränser. Här ritas gradienten som en CSS-gradient och varje siffra läggs med
+  # absolut position på exakt det avstånd som värdet har i skalan (högsta värdet överst).
+  kart_gradient_legend <- function(pal, v, info, titel, hojd = 200) {
+    v <- v[is.finite(v)]
+    dom <- if (min(v) < 0 && max(v) > 0) c(-1, 1) * max(abs(v)) else range(v)
+    if (diff(dom) == 0) dom <- dom + c(-0.5, 0.5)
+    steg <- seq(dom[2], dom[1], length.out = 21)                      # uppifrån och ned
+    farger <- pal(steg)
+    gradient <- paste0("linear-gradient(to bottom, ",
+                       paste0(farger, " ", round(seq(0, 100, length.out = 21), 1), "%", collapse = ", "), ")")
+    tick <- pretty(dom, n = 5)
+    tick <- tick[tick >= dom[1] - 1e-9 & tick <= dom[2] + 1e-9]
+    pos <- (dom[2] - tick) / diff(dom) * 100                           # procent från överkanten
+    fmt <- function(x) gsub("-", intToUtf8(8722), formatC(x, format = "f", digits = info$dec, big.mark = " ", decimal.mark = ","), fixed = TRUE)
+    marg <- 8                                                          # luft så att översta och understa siffran inte klipps
+    etiketter <- paste0(
+      '<div style="position:absolute; left:26px; top:', sprintf("%.3f", pos), '%; transform:translateY(-50%); ',
+      'line-height:1; font-size:12px; white-space:nowrap;">', vapply(tick, fmt, ""), '</div>',
+      '<div style="position:absolute; left:0; width:22px; top:', sprintf("%.3f", pos),
+      '%; height:0; border-top:1px solid #333;"></div>', collapse = "")
+    paste0(
+      '<div style="padding:6px 8px; min-width:120px;">',
+      '<div style="margin-bottom:8px; font-weight:600; line-height:1.25;">', titel, '</div>',
+      '<div style="position:relative; margin:', marg, 'px 0; height:', hojd, 'px; width:100%;">',
+      '<div style="position:absolute; left:0; top:0; width:20px; height:100%; background:', gradient,
+      '; border:1px solid #888; box-sizing:border-box;"></div>',
+      etiketter, '</div>',
+      '</div>')
   }
   output$jamfor_kartstatus <- renderUI({
     d <- kart_varden()
@@ -2257,11 +2236,9 @@ shinyServer(function(input, output, session) {
     }
     if (!is.null(pal)) {
       enhet <- if (info$enhet == "%") "%" else info$enhet
-      p <- addLegend(p, position = "bottomright", pal = kart_palett(d$varde, reverse = TRUE), values = vf, opacity = 0.9,
-                     bins = 5,
-                     title = paste0(kart_titel(), "<br/><small>", valt_ar(), ", ", enhet, "</small>"),
-                     labFormat = labelFormat(big.mark = " ", digits = info$dec,
-                                             transform = function(x) sort(x, decreasing = TRUE)))
+      p <- addControl(p, position = "bottomright", className = "info legend",
+                      html = kart_gradient_legend(pal, vf, info,
+                                                  titel = paste0(kart_titel(), "<br/><small>", valt_ar(), ", ", enhet, "</small>")))
     }
   })
   observeEvent(input$jamfor_karta_shape_click, {
