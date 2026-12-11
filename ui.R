@@ -581,6 +581,6 @@ shinyUI(
         'samhallsanalys@regiondalarna.se'
       )
     ),
-    julspecial(figur = 'bil')
+    sasongspynt(app_namn = 'lokala_ekonomier')
   )
 )
